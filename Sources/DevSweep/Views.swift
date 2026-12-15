@@ -49,6 +49,12 @@ struct MenuView: View {
             }
             diskBar
             scanRow
+            if let note = model.cleanupNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             content
             Divider()
@@ -478,7 +484,7 @@ struct FolderRow: View {
 /// Spotlight or the Dock) and on first launch. The menu bar icon can be hidden,
 /// for example behind the notch on a full menu bar, so this is always a way in.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -492,11 +498,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Closing the window keeps DevSweep running in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func showWindow() {
         if window == nil {
             let root = VStack(spacing: 0) {
                 MenuView(model: AppModel.shared)
-                Text("Can't see DevSweep in the menu bar? On a full menu bar macOS hides icons behind the notch. Open DevSweep again any time to get this window.")
+                Text("""
+                    Can't see DevSweep in the menu bar? On a full menu bar macOS hides icons behind the notch. \
+                    Open DevSweep again any time to get this window. Closing it keeps DevSweep running; quit with ⌘Q.
+                    """)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -507,10 +521,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.title = "DevSweep"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
             self.window = window
         }
+        // While the window is open, DevSweep is a normal app: Dock icon and an
+        // app menu with Quit. Without it there's no obvious way to close it.
+        NSApp.setActivationPolicy(.regular)
+        AppModel.shared.refreshDiskSpace()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        addCloseCommand()
+    }
+
+    /// SwiftUI's Window menu has no Close item for this window, so add one with ⌘W.
+    private func addCloseCommand() {
+        guard let windowMenu = NSApp.mainMenu?.items.first(where: { $0.title == "Window" })?.submenu,
+              !windowMenu.items.contains(where: { $0.keyEquivalent == "w" }) else { return }
+        let close = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.insertItem(close, at: 0)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // Back to a menu bar–only app once the window is closed.
+        NSApp.setActivationPolicy(.accessory)
     }
 }

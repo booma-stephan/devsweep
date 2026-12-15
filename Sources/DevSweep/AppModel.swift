@@ -72,11 +72,14 @@ final class AppModel {
     var isScanning = false
     var isCleaning = false
     var status = ""
+    /// Shown after a clean when free space rose much less than what was removed.
+    var cleanupNote: String?
     var failures: [Failure] = []
     var githubAvailable = true
     var lastScan: Date? = UserDefaults.standard.object(forKey: Prefs.lastScan) as? Date
 
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var diskTimer: Timer?
 
     init() {
         Prefs.register()
@@ -84,6 +87,9 @@ final class AppModel {
         Notifier.requestPermission()
         timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
+        }
+        diskTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshDiskSpace() }
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(10))
@@ -135,6 +141,7 @@ final class AppModel {
         guard !isBusy else { return }
         isScanning = true
         failures = []
+        cleanupNote = nil
         status = "Finding your code folders…"
         let result = await Task.detached(priority: .utility) {
             ScanEngine(settings: Prefs.settings).scan { message in
@@ -227,8 +234,14 @@ final class AppModel {
         selection.subtract(cleanedIDs)
         failures = failed
         isCleaning = false
-        status = "Freed \(ByteFormat.string(freed))."
+        let removed = items.filter { cleanedIDs.contains($0.id) }.compactMap(\.sizeBytes).reduce(0, +)
+        status = "Removed \(ByteFormat.string(removed)). Free space went up by \(ByteFormat.string(freed))."
             + (failed.isEmpty ? "" : " \(failed.count) item\(failed.count == 1 ? "" : "s") failed.")
+        cleanupNote = removed > 500_000_000 && freed < removed / 2 ? """
+            Free space went up by less than what was removed. Usually some files were shared with another \
+            folder (pnpm links node_modules to its package store, so that copy stays), or swap or Time Machine \
+            snapshots took the space. Restarting the Mac releases swap.
+            """ : nil
 
         if notify {
             Notifier.post(title: "DevSweep freed \(ByteFormat.string(freed))", body: status)
