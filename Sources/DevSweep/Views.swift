@@ -27,7 +27,7 @@ struct MenuLabel: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: model.isLow ? "externaldrive.badge.exclamationmark" : "internaldrive")
+            Image(nsImage: model.isLow ? MenuBarIcon.low : MenuBarIcon.normal)
             Text(ByteFormat.string(model.freeBytes))
         }
     }
