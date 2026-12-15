@@ -65,7 +65,10 @@ struct Failure: Identifiable, Sendable {
 final class AppModel {
     static let shared = AppModel()
 
+    /// Free space as Finder shows it (includes what macOS can purge on request).
     var freeBytes: Int64 = 0
+    /// Free right now, without purging.
+    var freeNowBytes: Int64 = 0
     var totalBytes: Int64 = 0
     var candidates: [Candidate] = []
     var selection: Set<String> = []
@@ -112,6 +115,7 @@ final class AppModel {
     func refreshDiskSpace() {
         let space = FileUtils.diskSpace()
         freeBytes = space.free
+        freeNowBytes = space.freeNow
         totalBytes = space.total
     }
 
@@ -199,7 +203,7 @@ final class AppModel {
     private func clean(_ items: [Candidate], notify: Bool) async {
         isCleaning = true
         failures = []
-        let before = FileUtils.diskSpace().free
+        let before = FileUtils.diskSpace().freeNow
         let thin = UserDefaults.standard.bool(forKey: Prefs.thinAfterClean)
         let scannedAt = lastScan ?? .distantPast
 
@@ -228,7 +232,7 @@ final class AppModel {
         }.value
 
         refreshDiskSpace()
-        let freed = max(0, freeBytes - before)
+        let freed = max(0, freeNowBytes - before)
         let cleanedIDs = Set(items.map(\.id)).subtracting(failed.map(\.id))
         candidates.removeAll { cleanedIDs.contains($0.id) }
         selection.subtract(cleanedIDs)

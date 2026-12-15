@@ -87,9 +87,15 @@ struct MenuView: View {
                 total: Double(max(model.totalBytes, 1))
             )
             .tint(model.isLow ? .orange : .accentColor)
-            Text("\(ByteFormat.string(model.freeBytes)) free of \(ByteFormat.string(model.totalBytes))")
+            Text("\(ByteFormat.string(model.freeBytes)) available of \(ByteFormat.string(model.totalBytes))")
                 .font(.subheadline)
                 .foregroundStyle(model.isLow ? Color.orange : Color.secondary)
+                .help("The same number Finder shows.")
+            if model.freeBytes - model.freeNowBytes >= 100_000_000 {
+                Text("\(ByteFormat.string(model.freeNowBytes)) free right now; macOS frees the rest when it's needed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

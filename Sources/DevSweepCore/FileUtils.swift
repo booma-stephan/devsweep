@@ -166,11 +166,17 @@ public enum FileUtils {
         }
     }
 
-    /// Free and total space of the data volume, as `df` reports it.
-    public static func diskSpace() -> (free: Int64, total: Int64) {
-        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityKey, .volumeTotalCapacityKey]
+    /// Free space of the data volume.
+    /// `free` is what Finder and System Settings show: free space plus what macOS can
+    /// purge on request (caches, iCloud copies). `freeNow` is free right now, as `df` reports it.
+    public static func diskSpace() -> (free: Int64, freeNow: Int64, total: Int64) {
+        let keys: Set<URLResourceKey> = [
+            .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey,
+        ]
         let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: keys)
-        return (Int64(values?.volumeAvailableCapacity ?? 0), Int64(values?.volumeTotalCapacity ?? 0))
+        let now = Int64(values?.volumeAvailableCapacity ?? 0)
+        let important = values?.volumeAvailableCapacityForImportantUsage ?? now
+        return (max(important, now), now, Int64(values?.volumeTotalCapacity ?? 0))
     }
 
     public static func idleDays(since date: Date?, now: Date = Date()) -> Double? {

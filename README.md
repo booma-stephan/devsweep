@@ -69,7 +69,7 @@ For pull request status, install the [GitHub CLI](https://cli.github.com) and ru
 
 ## Background behaviour
 
-- Checks free space every 15 minutes and notifies you when it drops below 30 GB.
+- Shows available space the way Finder does (free space plus what macOS can purge on request), refreshed every minute. Notifies you when it drops below 30 GB.
 - Scans once a day (or every 6 hours, weekly, never).
 - After a scheduled scan it tells you when more than 5 GB can be cleaned. It only cleans by itself if you turn on **Clean safe items automatically**.
 - Time Machine local snapshots keep deleted files on disk, so freed space may not show up right away. Select the **Time Machine local snapshots** item (or turn on the setting) to release them.
