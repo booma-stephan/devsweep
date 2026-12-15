@@ -9,8 +9,10 @@ enum Prefs {
     static let autoClean = "autoClean"
     static let thinAfterClean = "thinAfterClean"
     static let minIdleDays = "minIdleDays"
-    static let codeFolders = "codeFolders"
-    static let worktreeFolders = "worktreeFolders"
+    static let autoDiscover = "autoDiscoverFolders"
+    static let addedFolders = "addedFolders"
+    static let disabledFolders = "disabledFolders"
+    static let foldersReviewed = "foldersReviewed"
     static let lastScan = "lastScan"
     static let lastLowSpaceAlert = "lastLowSpaceAlert"
 
@@ -21,25 +23,34 @@ enum Prefs {
             autoClean: false,
             thinAfterClean: false,
             minIdleDays: 3,
-            codeFolders: ScanSettings.defaultCodeFolders.joined(separator: "\n"),
-            worktreeFolders: ScanSettings.defaultWorktreeFolders.joined(separator: "\n"),
+            autoDiscover: true,
+            foldersReviewed: false,
         ])
     }
 
+    static var folderChoice: FolderChoice {
+        get {
+            register()
+            let d = UserDefaults.standard
+            return FolderChoice(
+                autoDiscover: d.bool(forKey: autoDiscover),
+                added: d.stringArray(forKey: addedFolders) ?? [],
+                disabled: d.stringArray(forKey: disabledFolders) ?? []
+            )
+        }
+        set {
+            let d = UserDefaults.standard
+            d.set(newValue.autoDiscover, forKey: autoDiscover)
+            d.set(newValue.added, forKey: addedFolders)
+            d.set(newValue.disabled, forKey: disabledFolders)
+        }
+    }
+
+    /// Discovers folders, so call it off the main thread.
     static var settings: ScanSettings {
         register()
-        let d = UserDefaults.standard
-        func lines(_ key: String) -> [String] {
-            (d.string(forKey: key) ?? "")
-                .split(separator: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-        }
-        return ScanSettings(
-            codeFolders: lines(codeFolders),
-            worktreeFolders: lines(worktreeFolders),
-            minIdleDays: Double(d.integer(forKey: minIdleDays))
-        )
+        let base = ScanSettings(minIdleDays: Double(UserDefaults.standard.integer(forKey: minIdleDays)))
+        return folderChoice.scanSettings(discovered: FolderDiscovery().discover(), base: base)
     }
 }
 
@@ -122,10 +133,9 @@ final class AppModel {
         guard !isBusy else { return }
         isScanning = true
         failures = []
-        status = "Starting scan…"
-        let settings = Prefs.settings
+        status = "Finding your code folders…"
         let result = await Task.detached(priority: .utility) {
-            ScanEngine(settings: settings).scan { message in
+            ScanEngine(settings: Prefs.settings).scan { message in
                 Task { @MainActor in
                     if self.isScanning { self.status = message }
                 }
@@ -182,10 +192,10 @@ final class AppModel {
         failures = []
         let before = FileUtils.diskSpace().free
         let thin = UserDefaults.standard.bool(forKey: Prefs.thinAfterClean)
-        let settings = Prefs.settings
         let scannedAt = lastScan ?? .distantPast
 
         let failed: [Failure] = await Task.detached(priority: .utility) {
+            let settings = Prefs.settings
             let processes = ProcessSnapshot.capture()
             let github = GitHubPRCache()
             let revalidator = Revalidator(settings: settings, processes: processes, prLookup: github.lookup)

@@ -1,6 +1,17 @@
 import DevSweepCore
 import Foundation
 
+// `DevSweep --folders` prints the folders a scan would use and where each was found.
+if CommandLine.arguments.contains("--folders") {
+    let choice = Prefs.folderChoice
+    for folder in choice.folders(discovered: FolderDiscovery().discover()) {
+        let state = choice.isEnabled(folder.path) ? "on " : "off"
+        let kind = folder.kind == .agentWorktrees ? "worktrees" : "code     "
+        print("\(state) \(kind) \(FileUtils.abbreviate(folder.path))  [\(folder.sources.map(\.rawValue).joined(separator: ", ")); \(folder.projectCount) project\(folder.projectCount == 1 ? "" : "s")]")
+    }
+    exit(0)
+}
+
 // `DevSweep --scan` prints what a scan finds and exits. It never deletes anything.
 if CommandLine.arguments.contains("--scan") {
     let result = ScanEngine(settings: Prefs.settings).scan { message in

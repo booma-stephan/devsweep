@@ -13,6 +13,23 @@ If you use Codex, Claude Code, Cursor or other agents that work in their own git
 | Package caches | npm, npx, uv, Yarn, CocoaPods, Homebrew, old Playwright browsers, pnpm store prune | The tool isn't running |
 | System | Time Machine local snapshots, unavailable simulators, old iOS device symbols, swap, old macOS installers | |
 
+## Which folders it scans
+
+You don't have to tell DevSweep where your code is. It looks at what your tools already know:
+
+- projects you've opened in **Claude Code** (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR`)
+- folders you've opened in **VS Code, Cursor, Windsurf or VSCodium**
+- the **Codex** worktree folder (`$CODEX_HOME/worktrees`, normally `~/.codex/worktrees`) and **Cursor**'s `~/.cursor/worktrees`
+- common names like `~/Code`, `~/Developer` and `~/Projects`, if they exist
+
+It scans the parent folder of each project, so sibling repositories are found too. App data in `~/Library`, hidden folders and the home folder itself are never scanned as code folders. Worktrees are found through git, wherever they live, including Claude Code's `.claude/worktrees` and folders in `/tmp`.
+
+On first launch DevSweep shows how many folders it found. In **Settings → Folders to scan** you can turn folders off, add your own with **Add Folder…**, or turn automatic discovery off and list folders by hand. To see the list in a terminal:
+
+```sh
+swift run DevSweep --folders
+```
+
 ## How it decides a worktree is safe
 
 A worktree is **kept** if any of these is true:
@@ -68,7 +85,9 @@ prints what a scan finds and exits. It never deletes anything.
 
 ## Privacy
 
-Everything runs on your Mac. DevSweep sends nothing anywhere. The only network access is `gh pr list` for your own repositories, through your own GitHub CLI login.
+Everything runs on your Mac. DevSweep has no analytics and no network code of its own. The only network access is `gh pr list` for your own repositories, through your own GitHub CLI login.
+
+Folder discovery reads only folder paths: the keys of `projects` in `~/.claude.json` and the `folder` entry of each editor `workspace.json`. Nothing else in those files is read, and the discovered list isn't stored. Settings keep only the folders you added or turned off, in the app's own preferences.
 
 ## Known limits
 

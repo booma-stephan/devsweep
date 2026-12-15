@@ -35,10 +35,17 @@ struct MenuLabel: View {
 struct MenuView: View {
     @Bindable var model: AppModel
     @Environment(\.openSettings) private var openSettings
+    @AppStorage(Prefs.foldersReviewed) private var foldersReviewed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if !foldersReviewed {
+                FirstRunBanner(reviewed: $foldersReviewed) {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openSettings()
+                }
+            }
             diskBar
             scanRow
             Divider()
@@ -262,8 +269,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.autoClean) private var autoClean = false
     @AppStorage(Prefs.thinAfterClean) private var thinAfterClean = false
     @AppStorage(Prefs.minIdleDays) private var minIdleDays = 3
-    @AppStorage(Prefs.codeFolders) private var codeFolders = ScanSettings.defaultCodeFolders.joined(separator: "\n")
-    @AppStorage(Prefs.worktreeFolders) private var worktreeFolders = ScanSettings.defaultWorktreeFolders.joined(separator: "\n")
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -291,29 +296,10 @@ struct SettingsView: View {
             Section("Worktrees") {
                 Stepper("Keep anything changed in the last \(minIdleDays) days", value: $minIdleDays, in: 0...60)
             }
-            Section {
-                TextEditor(text: $codeFolders)
-                    .font(.body.monospaced())
-                    .frame(height: 90)
-            } header: {
-                Text("Code folders")
-            } footer: {
-                Text("One per line. DevSweep looks here for git repositories and .next/.turbo caches.")
-                    .font(.caption)
-            }
-            Section {
-                TextEditor(text: $worktreeFolders)
-                    .font(.body.monospaced())
-                    .frame(height: 60)
-            } header: {
-                Text("Agent worktree folders")
-            } footer: {
-                Text("Where coding agents keep worktrees outside the repository. Claude Code's .claude/worktrees are found through the repositories.")
-                    .font(.caption)
-            }
+            FoldersSection()
         }
         .formStyle(.grouped)
-        .frame(width: 500, height: 620)
+        .frame(width: 560, height: 680)
     }
 }
 
@@ -334,5 +320,155 @@ enum Notifier {
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         )
+    }
+}
+
+struct FirstRunBanner: View {
+    @Binding var reviewed: Bool
+    let openSettings: () -> Void
+    @State private var count: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(count.map { "DevSweep found \($0) folder\($0 == 1 ? "" : "s") with code on this Mac." } ?? "Finding your code folders…")
+                .font(.callout.weight(.semibold))
+            Text("It looked at the projects your editors and coding agents have opened. Check the list, or add folders it missed.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Review folders…") {
+                    reviewed = true
+                    openSettings()
+                }
+                Button("Looks good") { reviewed = true }
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .task {
+            let found = await Task.detached(priority: .userInitiated) {
+                Prefs.folderChoice.folders(discovered: FolderDiscovery().discover()).count
+            }.value
+            count = found
+        }
+    }
+}
+
+/// The folder list in Settings: discovered and added folders, each with a checkbox.
+struct FoldersSection: View {
+    @State private var choice = Prefs.folderChoice
+    @State private var discovered: [DiscoveredFolder] = []
+    @State private var isLoading = true
+
+    var body: some View {
+        Section {
+            Toggle("Find folders automatically", isOn: Binding(
+                get: { choice.autoDiscover },
+                set: { choice.autoDiscover = $0; save() }
+            ))
+            if isLoading {
+                HStack { ProgressView().controlSize(.small); Text("Looking for your code…").foregroundStyle(.secondary) }
+            } else {
+                let folders = choice.folders(discovered: discovered)
+                if folders.isEmpty {
+                    Text("No folders yet. Add the folders where you keep your code.").foregroundStyle(.secondary)
+                }
+                ForEach(folders) { folder in
+                    FolderRow(
+                        folder: folder,
+                        isOn: Binding(
+                            get: { choice.isEnabled(folder.path) },
+                            set: { on in
+                                choice.disabled.removeAll { $0.lowercased() == folder.path.lowercased() }
+                                if !on { choice.disabled.append(folder.path) }
+                                save()
+                            }
+                        ),
+                        onRemove: folder.sources.contains(.manual) ? {
+                            choice.added.removeAll { FileUtils.canonical($0).lowercased() == folder.path.lowercased() }
+                            save()
+                        } : nil
+                    )
+                }
+            }
+            HStack {
+                Button("Add Folder…", action: addFolders)
+                Spacer()
+                Button("Find Again") { Task { await load() } }
+                    .disabled(isLoading)
+            }
+        } header: {
+            Text("Folders to scan")
+        } footer: {
+            Text("""
+                DevSweep reads only folder paths from Claude Code, VS Code, Cursor and Codex, to decide what to scan.                 Nothing leaves your Mac. Worktrees are found through git, wherever they are.
+                """)
+            .font(.caption)
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        isLoading = true
+        discovered = await Task.detached(priority: .userInitiated) { FolderDiscovery().discover() }.value
+        isLoading = false
+    }
+
+    private func save() {
+        Prefs.folderChoice = choice
+    }
+
+    private func addFolders() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose folders that contain your code or your agents' worktrees."
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            let path = FileUtils.canonical(url.path)
+            if !choice.added.contains(where: { $0.lowercased() == path.lowercased() }) { choice.added.append(path) }
+            choice.disabled.removeAll { $0.lowercased() == path.lowercased() }
+        }
+        save()
+    }
+}
+
+struct FolderRow: View {
+    let folder: DiscoveredFolder
+    @Binding var isOn: Bool
+    let onRemove: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top) {
+            Toggle(isOn: $isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(FileUtils.abbreviate(folder.path))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.checkbox)
+            Spacer()
+            if let onRemove {
+                Button(role: .destructive, action: onRemove) { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Remove this folder")
+            }
+        }
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        if folder.kind == .agentWorktrees { parts.append("Agent worktrees") }
+        if folder.projectCount > 0 { parts.append("\(folder.projectCount) project\(folder.projectCount == 1 ? "" : "s")") }
+        parts.append(folder.sources.map(\.rawValue).joined(separator: ", "))
+        return parts.joined(separator: " · ")
     }
 }
