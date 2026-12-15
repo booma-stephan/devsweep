@@ -1,0 +1,225 @@
+import AppKit
+import DevSweepCore
+import Foundation
+import Observation
+
+enum Prefs {
+    static let lowSpaceGB = "lowSpaceGB"
+    static let scanIntervalHours = "scanIntervalHours"
+    static let autoClean = "autoClean"
+    static let thinAfterClean = "thinAfterClean"
+    static let minIdleDays = "minIdleDays"
+    static let codeFolders = "codeFolders"
+    static let worktreeFolders = "worktreeFolders"
+    static let lastScan = "lastScan"
+    static let lastLowSpaceAlert = "lastLowSpaceAlert"
+
+    static func register() {
+        UserDefaults.standard.register(defaults: [
+            lowSpaceGB: 30,
+            scanIntervalHours: 24,
+            autoClean: false,
+            thinAfterClean: false,
+            minIdleDays: 3,
+            codeFolders: ScanSettings.defaultCodeFolders.joined(separator: "\n"),
+            worktreeFolders: ScanSettings.defaultWorktreeFolders.joined(separator: "\n"),
+        ])
+    }
+
+    static var settings: ScanSettings {
+        register()
+        let d = UserDefaults.standard
+        func lines(_ key: String) -> [String] {
+            (d.string(forKey: key) ?? "")
+                .split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        return ScanSettings(
+            codeFolders: lines(codeFolders),
+            worktreeFolders: lines(worktreeFolders),
+            minIdleDays: Double(d.integer(forKey: minIdleDays))
+        )
+    }
+}
+
+struct Failure: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let message: String
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    var freeBytes: Int64 = 0
+    var totalBytes: Int64 = 0
+    var candidates: [Candidate] = []
+    var selection: Set<String> = []
+    var isScanning = false
+    var isCleaning = false
+    var status = ""
+    var failures: [Failure] = []
+    var githubAvailable = true
+    var lastScan: Date? = UserDefaults.standard.object(forKey: Prefs.lastScan) as? Date
+
+    @ObservationIgnored private var timer: Timer?
+
+    init() {
+        Prefs.register()
+        refreshDiskSpace()
+        Notifier.requestPermission()
+        timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            self?.tick()
+        }
+    }
+
+    var isBusy: Bool { isScanning || isCleaning }
+
+    var lowSpaceThreshold: Int64 {
+        Int64(UserDefaults.standard.integer(forKey: Prefs.lowSpaceGB)) * 1_000_000_000
+    }
+
+    var isLow: Bool { freeBytes > 0 && freeBytes < lowSpaceThreshold }
+
+    var selectedBytes: Int64 {
+        candidates.filter { selection.contains($0.id) }.compactMap(\.sizeBytes).reduce(0, +)
+    }
+
+    func refreshDiskSpace() {
+        let space = FileUtils.diskSpace()
+        freeBytes = space.free
+        totalBytes = space.total
+    }
+
+    /// Runs every 15 minutes: low-space warning, and a scan when one is due.
+    func tick() {
+        refreshDiskSpace()
+        warnIfLow()
+        let hours = UserDefaults.standard.double(forKey: Prefs.scanIntervalHours)
+        let due = lastScan.map { Date().timeIntervalSince($0) > hours * 3600 } ?? true
+        if hours > 0, due, !isBusy {
+            Task { await scan(scheduled: true) }
+        }
+    }
+
+    private func warnIfLow() {
+        guard isLow else { return }
+        let last = UserDefaults.standard.object(forKey: Prefs.lastLowSpaceAlert) as? Date
+        guard last.map({ Date().timeIntervalSince($0) > 6 * 3600 }) ?? true else { return }
+        UserDefaults.standard.set(Date(), forKey: Prefs.lastLowSpaceAlert)
+        Notifier.post(
+            title: "Disk space is low",
+            body: "\(ByteFormat.string(freeBytes)) free. Open DevSweep to see what can be cleaned."
+        )
+    }
+
+    func scan(scheduled: Bool = false) async {
+        guard !isBusy else { return }
+        isScanning = true
+        failures = []
+        status = "Starting scan…"
+        let settings = Prefs.settings
+        let result = await Task.detached(priority: .utility) {
+            ScanEngine(settings: settings).scan { message in
+                Task { @MainActor in
+                    if self.isScanning { self.status = message }
+                }
+            }
+        }.value
+
+        candidates = result.candidates
+        selection = Set(result.candidates.filter { $0.verdict == .safe && $0.isActionable }.map(\.id))
+        githubAvailable = result.githubAvailable
+        lastScan = result.date
+        UserDefaults.standard.set(result.date, forKey: Prefs.lastScan)
+        isScanning = false
+        status = ""
+        refreshDiskSpace()
+
+        guard scheduled else { return }
+        let safe = candidates.filter { selection.contains($0.id) }
+        let bytes = safe.compactMap(\.sizeBytes).reduce(0, +)
+        if UserDefaults.standard.bool(forKey: Prefs.autoClean), !safe.isEmpty {
+            await clean(safe, notify: true)
+        } else if bytes >= 5_000_000_000 {
+            Notifier.post(
+                title: "\(ByteFormat.string(bytes)) can be cleaned",
+                body: "Open DevSweep to review it."
+            )
+        }
+    }
+
+    func cleanSelected() async {
+        let items = candidates.filter { selection.contains($0.id) }
+        guard !items.isEmpty, !isBusy, confirm(items) else { return }
+        // A scheduled scan may have started while the dialog was open.
+        guard !isBusy else { return }
+        await clean(items, notify: false)
+    }
+
+    private func confirm(_ items: [Candidate]) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        let size = ByteFormat.string(items.compactMap(\.sizeBytes).reduce(0, +))
+        alert.messageText = "Clean \(items.count) item\(items.count == 1 ? "" : "s") (\(size))?"
+        alert.informativeText = """
+            Worktrees are removed with git worktree remove. Their branches stay in the repository, \
+            but commits on a detached HEAD that aren't on a remote can be lost. Caches are deleted for good, \
+            not moved to the Trash. Each item is checked again first, and anything that changed since the scan is skipped.
+            """
+        alert.addButton(withTitle: "Clean")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func clean(_ items: [Candidate], notify: Bool) async {
+        isCleaning = true
+        failures = []
+        let before = FileUtils.diskSpace().free
+        let thin = UserDefaults.standard.bool(forKey: Prefs.thinAfterClean)
+        let settings = Prefs.settings
+        let scannedAt = lastScan ?? .distantPast
+
+        let failed: [Failure] = await Task.detached(priority: .utility) {
+            let processes = ProcessSnapshot.capture()
+            let github = GitHubPRCache()
+            let revalidator = Revalidator(settings: settings, processes: processes, prLookup: github.lookup)
+            var failed: [Failure] = []
+            for (index, item) in items.enumerated() {
+                let message = "Cleaning \(index + 1) of \(items.count): \(item.title)"
+                Task { @MainActor in self.status = message }
+                if let problem = revalidator.problem(with: item, scannedAt: scannedAt) {
+                    failed.append(Failure(id: item.id, title: item.title, message: problem))
+                    continue
+                }
+                if let error = Cleaner.clean(item, processes: processes, codeFolders: settings.codeFolders) {
+                    failed.append(Failure(id: item.id, title: item.title, message: error))
+                }
+            }
+            if thin {
+                Task { @MainActor in self.status = "Releasing Time Machine snapshots…" }
+                Cleaner.thinTimeMachineSnapshots()
+            }
+            return failed
+        }.value
+
+        refreshDiskSpace()
+        let freed = max(0, freeBytes - before)
+        let cleanedIDs = Set(items.map(\.id)).subtracting(failed.map(\.id))
+        candidates.removeAll { cleanedIDs.contains($0.id) }
+        selection.subtract(cleanedIDs)
+        failures = failed
+        isCleaning = false
+        status = "Freed \(ByteFormat.string(freed))."
+            + (failed.isEmpty ? "" : " \(failed.count) item\(failed.count == 1 ? "" : "s") failed.")
+
+        if notify {
+            Notifier.post(title: "DevSweep freed \(ByteFormat.string(freed))", body: status)
+        }
+    }
+}

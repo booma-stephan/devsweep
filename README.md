@@ -1,0 +1,80 @@
+# DevSweep
+
+A small macOS menu bar app that gets disk space back from the things coding agents and dev tools leave behind, without touching work you haven't saved.
+
+If you use Codex, Claude Code, Cursor or other agents that work in their own git worktrees, your disk fills up fast. Each worktree is a full checkout with its own `node_modules`, build output and Xcode DerivedData, and nobody removes them when the work is merged. DevSweep finds them, checks each one, and removes the ones that are safe.
+
+## What it looks at
+
+| Group | What | Rule |
+|---|---|---|
+| Agent worktrees | Worktrees in `~/.codex/worktrees`, `~/.cursor/worktrees`, `.claude/worktrees` and any other worktree of your repositories | See below |
+| Build caches | Xcode DerivedData, Xcode builds and clones in `/tmp`, `.next` and `.turbo` folders | Not in use, not changed recently |
+| Package caches | npm, npx, uv, Yarn, CocoaPods, Homebrew, old Playwright browsers, pnpm store prune | The tool isn't running |
+| System | Time Machine local snapshots, unavailable simulators, old iOS device symbols, swap, old macOS installers | |
+
+## How it decides a worktree is safe
+
+A worktree is **kept** if any of these is true:
+
+- a running process has its working directory inside it (a shell, dev server, agent or `xcodebuild`)
+- it has uncommitted changes or untracked files
+- something in it changed in the last 3 days (you can change this)
+- it's locked with `git worktree lock`
+- its pull request is still open
+
+It goes to **review** instead of safe if it holds gitignored files that look like secrets or data (`.env*`, keys, certificates, local databases), because `git worktree remove` deletes ignored files without asking.
+
+It's **safe** when its PR was merged or closed and the worktree's HEAD is the PR's head commit (this works with squash merges), or, when there's no PR, when every commit is already on the remote.
+
+Anything in between is listed for **review** and not selected.
+
+Worktrees are removed with `git worktree remove`, never `--force`, so git itself refuses to remove one with changes. The branch and its commits stay in the repository.
+
+Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
+
+Temp folders that contain git clones are kept or sent to review when the clone has uncommitted changes, stashes, commits on any branch that aren't on a remote, worktrees elsewhere, or ignored secrets.
+
+## Install
+
+Requires macOS 14 or later, and Xcode or the Command Line Tools to build it.
+
+```sh
+git clone https://github.com/booma-stephan/devsweep.git
+cd devsweep
+scripts/build-app.sh --install   # builds and copies DevSweep.app to ~/Applications
+open ~/Applications/DevSweep.app
+```
+
+Turn on **Open at login** in Settings to keep it running in the background.
+
+For pull request status, install the [GitHub CLI](https://cli.github.com) and run `gh auth login`. Without it, worktrees are judged by whether their commits are on the remote, which is more cautious.
+
+## Background behaviour
+
+- Checks free space every 15 minutes and notifies you when it drops below 30 GB.
+- Scans once a day (or every 6 hours, weekly, never).
+- After a scheduled scan it tells you when more than 5 GB can be cleaned. It only cleans by itself if you turn on **Clean safe items automatically**.
+- Time Machine local snapshots keep deleted files on disk, so freed space may not show up right away. Select the **Time Machine local snapshots** item (or turn on the setting) to release them.
+- Every item is checked again right before it's cleaned. Anything that changed or came into use since the scan is skipped.
+
+## Try it without cleaning anything
+
+```sh
+swift run DevSweep --scan
+```
+
+prints what a scan finds and exits. It never deletes anything.
+
+## Privacy
+
+Everything runs on your Mac. DevSweep sends nothing anywhere. The only network access is `gh pr list` for your own repositories, through your own GitHub CLI login.
+
+## Known limits
+
+- Sizes come from `du`. pnpm hard-links `node_modules` into its store, so removing a worktree can free less than the size shown.
+- DevSweep can't know you plan to return to a merged worktree. The 3-day rule and the review list are there for that.
+
+## License
+
+MIT

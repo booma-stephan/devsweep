@@ -1,0 +1,110 @@
+import Foundation
+
+public struct ScanResult: Sendable {
+    public let candidates: [Candidate]
+    public let date: Date
+    public let githubAvailable: Bool
+}
+
+public final class ScanEngine {
+    let settings: ScanSettings
+
+    public init(settings: ScanSettings) {
+        self.settings = settings
+    }
+
+    public func scan(progress: @escaping (String) -> Void = { _ in }) -> ScanResult {
+        progress("Looking at running processes…")
+        let processes = ProcessSnapshot.capture()
+        var all: [Candidate] = []
+        var worktreePaths: [String] = []
+        var githubAvailable = false
+
+        if Toolchain.hasGit {
+            progress("Checking the GitHub CLI…")
+            let github = GitHubPRCache()
+            githubAvailable = github.isAvailable
+            let scanner = WorktreeScanner(settings: settings, processes: processes, prLookup: github.lookup)
+            progress("Finding git repositories…")
+            let repos = scanner.discoverRepos()
+            let found = scanner.scan(repos: repos, progress: progress)
+            all += found.candidates
+            worktreePaths = found.worktreePaths
+        }
+
+        progress("Looking for build caches…")
+        all += BuildCacheScanner(settings: settings, processes: processes, knownWorktrees: worktreePaths).scan()
+        progress("Looking for package caches…")
+        all += PackageCacheScanner(processes: processes).scan()
+        progress("Checking the system…")
+        all += SystemScanner().scan()
+
+        progress("Measuring sizes…")
+        Self.measure(&all)
+
+        let visible = all
+            .filter { ($0.sizeBytes ?? .max) >= $0.minSizeToShow }
+            .sorted { a, b in
+                let ca = ItemCategory.allCases.firstIndex(of: a.category) ?? 0
+                let cb = ItemCategory.allCases.firstIndex(of: b.category) ?? 0
+                if ca != cb { return ca < cb }
+                if a.verdict != b.verdict { return a.verdict < b.verdict }
+                return (a.sizeBytes ?? 0) > (b.sizeBytes ?? 0)
+            }
+        return ScanResult(candidates: visible, date: Date(), githubAvailable: githubAvailable)
+    }
+
+    static func measure(_ candidates: inout [Candidate]) {
+        let indices = candidates.indices.filter { candidates[$0].measureSize && candidates[$0].path != nil }
+        let paths = indices.map { candidates[$0].path! }
+        var sizes = [Int64?](repeating: nil, count: paths.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: paths.count) { i in
+            let size = FileUtils.allocatedSize(paths[i])
+            lock.lock()
+            sizes[i] = size
+            lock.unlock()
+        }
+        for (n, index) in indices.enumerated() {
+            candidates[index].sizeBytes = sizes[n]
+        }
+    }
+}
+
+/// Checks an item again right before it's cleaned, because hours can pass
+/// between a scan and a click.
+public struct Revalidator {
+    let settings: ScanSettings
+    let processes: ProcessSnapshot
+    let prLookup: WorktreeScanner.PRLookup
+
+    public init(settings: ScanSettings, processes: ProcessSnapshot, prLookup: @escaping WorktreeScanner.PRLookup) {
+        self.settings = settings
+        self.processes = processes
+        self.prLookup = prLookup
+    }
+
+    /// Nil if the item can still be cleaned, otherwise why not.
+    public func problem(with item: Candidate, scannedAt: Date) -> String? {
+        let now: (Verdict, String)?
+        switch item.action {
+        case let .removeWorktree(repo, path):
+            now = WorktreeScanner(settings: settings, processes: processes, prLookup: prLookup).recheck(repo: repo, path: path)
+            if now == nil { return "It's no longer a worktree of \((repo as NSString).lastPathComponent)." }
+        case let .deletePath(path) where item.id.hasPrefix("tmp:"):
+            now = BuildCacheScanner(settings: settings, processes: processes, knownWorktrees: []).judgeTempFolder(path)
+        case let .deletePath(path):
+            if let changed = FileUtils.newestModification(in: path, excluding: [], maxDepth: 3, maxEntries: 50_000),
+               changed > scannedAt {
+                return "Changed since the scan; scan again."
+            }
+            now = nil
+        case .command, .none:
+            now = nil
+        }
+        guard let (verdict, reason) = now else { return nil }
+        if verdict == .keep { return "Now kept: \(reason)" }
+        if verdict > item.verdict { return "Needs a look now: \(reason)" }
+        return nil
+    }
+}
