@@ -5,7 +5,8 @@ import SwiftUI
 import UserNotifications
 
 struct DevSweepApp: App {
-    @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var model = AppModel.shared
 
     var body: some Scene {
         MenuBarExtra {
@@ -470,5 +471,46 @@ struct FolderRow: View {
         if folder.projectCount > 0 { parts.append("\(folder.projectCount) project\(folder.projectCount == 1 ? "" : "s")") }
         parts.append(folder.sources.map(\.rawValue).joined(separator: ", "))
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Opens DevSweep in a normal window when it's launched again (from Finder,
+/// Spotlight or the Dock) and on first launch. The menu bar icon can be hidden,
+/// for example behind the notch on a full menu bar, so this is always a way in.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if !UserDefaults.standard.bool(forKey: Prefs.foldersReviewed) {
+            showWindow()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    func showWindow() {
+        if window == nil {
+            let root = VStack(spacing: 0) {
+                MenuView(model: AppModel.shared)
+                Text("Can't see DevSweep in the menu bar? On a full menu bar macOS hides icons behind the notch. Open DevSweep again any time to get this window.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding([.horizontal, .bottom], 14)
+                    .frame(width: 460, alignment: .leading)
+            }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+            window.title = "DevSweep"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.window = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
 }

@@ -63,6 +63,8 @@ struct Failure: Identifiable, Sendable {
 @MainActor
 @Observable
 final class AppModel {
+    static let shared = AppModel()
+
     var freeBytes: Int64 = 0
     var totalBytes: Int64 = 0
     var candidates: [Candidate] = []
