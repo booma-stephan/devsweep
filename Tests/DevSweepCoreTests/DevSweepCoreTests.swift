@@ -237,7 +237,8 @@ final class WorktreeScannerTests: XCTestCase {
         let secrets = WorktreeScanner(settings: settings, processes: processes, prLookup: { _, _ in [] })
             .scan(repos: [repo]).candidates.first { $0.path!.hasSuffix("/wt-secrets") }!
         try write(root + "/wt-secrets/README.md", "changed after the scan\n")
-        let revalidator = Revalidator(settings: settings, processes: processes, prLookup: { _, _ in [] })
+        let revalidator = Revalidator(settings: settings, processes: processes, prLookup: { _, _ in [] },
+                                      sessions: .none, backup: .unknown)
         XCTAssertNotNil(revalidator.problem(with: secrets, scannedAt: Date()))
 
         // git refuses to remove a dirty worktree, even if asked.

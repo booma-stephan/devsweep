@@ -83,18 +83,26 @@ public struct WorktreeFacts: Sendable, Equatable {
     public var pr: PRInfo?
     /// HEAD is the PR's head commit or an ancestor of it.
     public var headInPR: Bool?
+    /// A recent session elsewhere that mentions files in this worktree. Only looked up
+    /// when everything else says it's safe, because searching the logs takes a while.
+    public var mentionedBy: SessionLogs.Mention?
 
     public init() {}
 }
 
 public enum WorktreeRules {
     /// The safety rules, in order. The first rule that matches decides.
-    public static func verdict(_ f: WorktreeFacts, minIdleDays: Double) -> (Verdict, String) {
+    public static func verdict(_ f: WorktreeFacts, minIdleDays: Double, now: Date = Date()) -> (Verdict, String) {
         let (verdict, reason) = baseVerdict(f, minIdleDays: minIdleDays)
         if verdict == .safe && !f.ignoredWork.isEmpty {
             let shown = f.ignoredWork.prefix(3).joined(separator: ", ")
             let more = f.ignoredWork.count > 3 ? " and \(f.ignoredWork.count - 3) more" : ""
             return (.review, "\(reason) But it has ignored files that look like secrets or data, which would be deleted too: \(shown)\(more).")
+        }
+        if verdict == .safe, let mention = f.mentionedBy {
+            let place = mention.sessionFolder.map { " in \(FileUtils.abbreviate($0))" } ?? ""
+            let age = Age.describe(days: max(0, now.timeIntervalSince(mention.lastActive) / 86_400))
+            return (.review, "\(reason) But a session\(place), last active \(age), mentions files in it and may still need them.")
         }
         return (verdict, reason)
     }
@@ -158,17 +166,20 @@ public struct WorktreeScanner {
     let settings: ScanSettings
     let processes: ProcessSnapshot
     let prLookup: PRLookup
+    let sessions: SessionLogs
     let now: Date
 
     public init(
         settings: ScanSettings,
         processes: ProcessSnapshot,
         prLookup: @escaping PRLookup,
+        sessions: SessionLogs = .none,
         now: Date = Date()
     ) {
         self.settings = settings
         self.processes = processes
         self.prLookup = prLookup
+        self.sessions = sessions
         self.now = now
     }
 
@@ -224,8 +235,7 @@ public struct WorktreeScanner {
                 guard seen.insert(key.lowercased()).inserted else { continue }
 
                 progress("Checking \(FileUtils.abbreviate(entry.path))…")
-                let facts = facts(for: entry, repo: repo)
-                let (verdict, reason) = WorktreeRules.verdict(facts, minIdleDays: settings.minIdleDays)
+                let (verdict, reason) = judge(entry, repo: repo)
                 let repoName = (repo as NSString).lastPathComponent
                 candidates.append(Candidate(
                     id: "worktree:" + key,
@@ -249,7 +259,15 @@ public struct WorktreeScanner {
         guard list.ok, let entry = WorktreePorcelain.parse(list.stdout).first(where: {
             !$0.isMain && FileUtils.canonical($0.path).lowercased() == target
         }) else { return nil }
-        return WorktreeRules.verdict(facts(for: entry, repo: repo), minIdleDays: settings.minIdleDays)
+        return judge(entry, repo: repo)
+    }
+
+    private func judge(_ entry: WorktreeEntry, repo: String) -> (Verdict, String) {
+        var facts = facts(for: entry, repo: repo)
+        let first = WorktreeRules.verdict(facts, minIdleDays: settings.minIdleDays, now: now)
+        guard first.0 == .safe, let mention = sessions.outsideMention(of: entry.path) else { return first }
+        facts.mentionedBy = mention
+        return WorktreeRules.verdict(facts, minIdleDays: settings.minIdleDays, now: now)
     }
 
     func facts(for entry: WorktreeEntry, repo: String) -> WorktreeFacts {

@@ -207,11 +207,13 @@ final class AppModel {
         let thin = UserDefaults.standard.bool(forKey: Prefs.thinAfterClean)
         let scannedAt = lastScan ?? .distantPast
 
-        let failed: [Failure] = await Task.detached(priority: .utility) {
+        let (failed, backup): ([Failure], BackupHealth) = await Task.detached(priority: .utility) {
             let settings = Prefs.settings
             let processes = ProcessSnapshot.capture()
             let github = GitHubPRCache()
-            let revalidator = Revalidator(settings: settings, processes: processes, prLookup: github.lookup)
+            let backup = BackupHealth.current()
+            let revalidator = Revalidator(settings: settings, processes: processes, prLookup: github.lookup,
+                                          sessions: .recent(days: settings.sessionDays), backup: backup)
             var failed: [Failure] = []
             for (index, item) in items.enumerated() {
                 let message = "Cleaning \(index + 1) of \(items.count): \(item.title)"
@@ -224,11 +226,11 @@ final class AppModel {
                     failed.append(Failure(id: item.id, title: item.title, message: error))
                 }
             }
-            if thin {
+            if thin, backup.isRecent() {
                 Task { @MainActor in self.status = "Releasing Time Machine snapshots…" }
                 Cleaner.thinTimeMachineSnapshots()
             }
-            return failed
+            return (failed, backup)
         }.value
 
         refreshDiskSpace()
@@ -246,6 +248,10 @@ final class AppModel {
             folder (pnpm links node_modules to its package store, so that copy stays), or swap or Time Machine \
             snapshots took the space. Restarting the Mac releases swap.
             """ : nil
+        if thin, !backup.isRecent() {
+            let kept = "Time Machine local snapshots were kept, because there's no recent backup. \(backup.summary)"
+            cleanupNote = [cleanupNote, kept].compactMap { $0 }.joined(separator: "\n\n")
+        }
 
         if notify {
             Notifier.post(title: "DevSweep freed \(ByteFormat.string(freed))", body: status)

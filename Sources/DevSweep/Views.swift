@@ -304,7 +304,7 @@ struct SettingsView: View {
                 Stepper("Warn when free space drops below \(lowSpaceGB) GB", value: $lowSpaceGB, in: 5...500, step: 5)
                 Toggle("Clean safe items automatically after a scheduled scan", isOn: $autoClean)
                 Toggle("Release Time Machine local snapshots after every clean", isOn: $thinAfterClean)
-                    .help("Makes freed space show up right away, but the snapshots are then gone as a way to undo.")
+                    .help("Makes freed space show up right away, but the snapshots are then gone as a way to undo. Skipped when Time Machine hasn't completed a backup in the last 14 days.")
             }
             Section("Worktrees") {
                 Stepper("Keep anything changed in the last \(minIdleDays) days", value: $minIdleDays, in: 0...60)

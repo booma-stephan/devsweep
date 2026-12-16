@@ -117,6 +117,9 @@ public struct ScanSettings: Sendable, Equatable {
         self.minItemSizeBytes = minItemSizeBytes
     }
 
+    /// Session logs written to this recently are searched for worktrees they use.
+    public var sessionDays: Double { max(3, minIdleDays) }
+
     /// Existing folders, expanded and de-duplicated by their real path
     /// (`~/Code` and `~/code` are the same folder on a case-insensitive disk).
     public static func existingFolders(_ folders: [String]) -> [String] {
