@@ -29,7 +29,7 @@ public struct SessionLogs: Sendable {
     /// Finds logs written to in the last `days` days.
     public static func recent(
         days: Double,
-        roots: [(Tool, String)] = defaultRoots,
+        roots: [(Tool, String)] = defaultRoots(),
         now: Date = Date()
     ) -> SessionLogs {
         let cutoff = now.addingTimeInterval(-days * 86_400)
@@ -48,11 +48,15 @@ public struct SessionLogs: Sendable {
         return SessionLogs(logs: logs.sorted { $0.modified > $1.modified })
     }
 
-    public static var defaultRoots: [(Tool, String)] {
-        let env = ProcessInfo.processInfo.environment
+    public static func defaultRoots(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [(Tool, String)] {
+        func folder(_ variable: String, _ standard: String) -> String {
+            environment[variable].flatMap { $0.isEmpty ? nil : $0 } ?? standard
+        }
         return [
-            (.codex, (env["CODEX_HOME"] ?? "~/.codex") + "/sessions"),
-            (.claude, (env["CLAUDE_CONFIG_DIR"] ?? "~/.claude") + "/projects"),
+            (.codex, folder("CODEX_HOME", "~/.codex") + "/sessions"),
+            (.claude, folder("CLAUDE_CONFIG_DIR", "~/.claude") + "/projects"),
         ]
     }
 
@@ -61,7 +65,7 @@ public struct SessionLogs: Sendable {
         let target = FileUtils.canonical(worktree)
         let needle = Data(Self.needle(for: target).utf8)
         for log in logs {
-            // Mapped, because logs can be hundreds of megabytes.
+            // Mapped, because logs can be large.
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: log.path), options: .alwaysMapped),
                   Self.contains(data, needle) else { continue }
             let folders = Self.sessionFolders(in: data, tool: log.tool)

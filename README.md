@@ -97,7 +97,7 @@ Settings keep only the folders you added or turned off, in the app's own prefere
 ## Known limits
 
 - Sizes come from `du`. pnpm hard-links `node_modules` into its store, so removing a worktree can free less than the size shown.
-- The session check finds written-out paths. It misses relative paths (`../other/.cache`), and a session that only looked at a worktree also sends it to review.
+- The session check covers Codex and Claude Code, not Cursor or other agents. It finds written-out paths. It misses relative paths (`../other/.cache`), and a session that only looked at a worktree also sends it to review.
 - DevSweep can't know you plan to return to a merged worktree. The 3-day rule and the review list are there for that.
 
 ## License

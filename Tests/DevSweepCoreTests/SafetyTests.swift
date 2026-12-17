@@ -29,7 +29,7 @@ final class SessionLogsTests: XCTestCase {
     }
 
     func testSessionBorrowingAToolchainIsFound() throws {
-        try writeCodex(cwd: root + "/worktrees/b2/app", "{\"command\":\"JAVA_HOME=\(worktree)/.cache/jdk gradle test\"}")
+        try writeCodex(cwd: root + "/worktrees/b2/app", "{\"command\":\"\(worktree)/.cache/tools/bin/build\"}")
         XCTAssertEqual(mention()?.sessionFolder, root + "/worktrees/b2/app")
     }
 
@@ -75,6 +75,14 @@ final class SessionLogsTests: XCTestCase {
         XCTAssertNil(SessionLogs.recent(days: 3, roots: [(.codex, root + "/missing")]).outsideMention(of: worktree))
     }
 
+    func testRootsFollowTheEnvironment() {
+        func roots(_ env: [String: String]) -> [String] { SessionLogs.defaultRoots(environment: env).map(\.1) }
+        let standard = ["~/.codex/sessions", "~/.claude/projects"]
+        XCTAssertEqual(roots([:]), standard)
+        XCTAssertEqual(roots(["CODEX_HOME": "", "CLAUDE_CONFIG_DIR": ""]), standard)
+        XCTAssertEqual(roots(["CODEX_HOME": "/a", "CLAUDE_CONFIG_DIR": "/b"]), ["/a/sessions", "/b/projects"])
+    }
+
     func testNeedleMatchesShortForms() {
         XCTAssertEqual(SessionLogs.needle(for: "/Users/me/.codex/worktrees/a/app", home: "/Users/me"), "/.codex/worktrees/a/app/")
         XCTAssertEqual(SessionLogs.needle(for: "/private/tmp/app", home: "/Users/me"), "/tmp/app/")
@@ -104,7 +112,7 @@ final class SessionLogsTests: XCTestCase {
         let safe = try XCTUnwrap(scan(.none))
         XCTAssertEqual(safe.verdict, .safe)
 
-        try writeCodex(cwd: root + "/elsewhere", "\(path)/.cache/jdk/bin/java")
+        try writeCodex(cwd: root + "/elsewhere", "\(path)/.cache/tools/bin/build")
         let sessions = SessionLogs.recent(days: 3, roots: [(.codex, root + "/codex")])
         let review = try XCTUnwrap(scan(sessions))
         XCTAssertEqual(review.verdict, .review)
@@ -130,7 +138,7 @@ final class BackupHealthTests: XCTestCase {
         XCTAssertEqual(try parse(["Destinations": [[String: Any]]()]), .notSetUp)
         XCTAssertEqual(try parse(["Destinations": [["AttemptDates": [now]]]]), .neverCompleted, "attempts aren't backups")
         XCTAssertEqual(try parse(["Destinations": [
-            ["SnapshotDates": [daysAgo(80)], "AttemptDates": [now]],
+            ["SnapshotDates": [daysAgo(30)], "AttemptDates": [now]],
             ["SnapshotDates": [daysAgo(9), daysAgo(5)]],
         ]]), .lastCompleted(daysAgo(5)))
         XCTAssertEqual(BackupHealth.parse(Data("nonsense".utf8)), .unknown)
@@ -146,7 +154,7 @@ final class BackupHealthTests: XCTestCase {
 
     func testWarningOnlyWhenASetUpBackupIsStale() {
         func warned(_ b: BackupHealth) -> Bool { !SystemScanner(now: now).backupWarning(b).isEmpty }
-        XCTAssertTrue(warned(.lastCompleted(daysAgo(80))))
+        XCTAssertTrue(warned(.lastCompleted(daysAgo(30))))
         XCTAssertTrue(warned(.neverCompleted))
         XCTAssertFalse(warned(.lastCompleted(daysAgo(1))))
         XCTAssertFalse(warned(.notSetUp))
