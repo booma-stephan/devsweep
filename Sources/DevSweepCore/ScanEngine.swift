@@ -40,6 +40,8 @@ public final class ScanEngine {
         progress("Checking the system…")
         all += SystemScanner().scan()
 
+        if !processes.isComplete { Self.markUnchecked(&all) }
+
         progress("Measuring sizes…")
         Self.measure(&all)
 
@@ -53,6 +55,14 @@ public final class ScanEngine {
                 return (a.sizeBytes ?? 0) > (b.sizeBytes ?? 0)
             }
         return ScanResult(candidates: visible, date: Date(), githubAvailable: githubAvailable)
+    }
+
+    /// When the in-use check failed, nothing that deletes a folder is safe.
+    static func markUnchecked(_ candidates: inout [Candidate]) {
+        for i in candidates.indices where candidates[i].verdict == .safe && candidates[i].deletesFolder {
+            candidates[i].verdict = .review
+            candidates[i].reason += " But DevSweep couldn't check which folders are in use, so make sure nothing is using it."
+        }
     }
 
     static func measure(_ candidates: inout [Candidate]) {

@@ -17,20 +17,28 @@ public struct ProcessSnapshot: Sendable {
     }
 
     public let entries: [Entry]
+    /// False when `lsof` or `ps` failed or timed out. Then a folder that looks unused
+    /// may be in use, so nothing should be deleted on the strength of this snapshot.
+    public let isComplete: Bool
 
-    public init(entries: [Entry]) {
+    public init(entries: [Entry], isComplete: Bool = true) {
         self.entries = entries
+        self.isComplete = isComplete
     }
 
     public static func capture() -> ProcessSnapshot {
         let me = ProcessInfo.processInfo.processIdentifier
         let lsof = Shell.run("lsof", ["-nP", "-w", "-d", "cwd", "-F", "pcn"], timeout: 60)
         let ps = Shell.run("ps", ["-axww", "-o", "pid=,args="], timeout: 30)
-        let raw = parseLsof(lsof.stdout) + parsePs(ps.stdout)
+        let cwds = parseLsof(lsof.stdout)
+        // lsof can exit 1 over processes it isn't allowed to see, so judge it by its output:
+        // a running Mac always has processes with a working directory.
+        let complete = !lsof.timedOut && !cwds.isEmpty && ps.ok
+        let raw = cwds + parsePs(ps.stdout)
         let entries = raw
             .filter { $0.pid != me && $0.path.hasPrefix("/") && $0.path != "/" }
             .map { Entry(pid: $0.pid, command: $0.command, path: FileUtils.canonical($0.path)) }
-        return ProcessSnapshot(entries: entries)
+        return ProcessSnapshot(entries: entries, isComplete: complete)
     }
 
     /// Parses `lsof -F pcn` output: `p<pid>`, `c<command>`, `n<path>` lines.

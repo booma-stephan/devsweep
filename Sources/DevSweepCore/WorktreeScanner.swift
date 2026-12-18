@@ -68,6 +68,11 @@ public struct WorktreeFacts: Sendable, Equatable {
     public var isLocked = false
     public var inUseBy: String?
     public var statusFailed = false
+    /// A setting in the repository's own git config that runs a program, such as a filter.
+    /// DevSweep doesn't run git status in such a repository.
+    public var configCommand: String?
+    /// The check for ignored files failed, so they're unknown.
+    public var ignoredCheckFailed = false
     public var trackedChanges = 0
     public var untrackedFiles = 0
     /// Gitignored files that aren't build output, such as `.env.local` or a local database.
@@ -94,6 +99,9 @@ public enum WorktreeRules {
     /// The safety rules, in order. The first rule that matches decides.
     public static func verdict(_ f: WorktreeFacts, minIdleDays: Double, now: Date = Date()) -> (Verdict, String) {
         let (verdict, reason) = baseVerdict(f, minIdleDays: minIdleDays)
+        if verdict == .safe && f.ignoredCheckFailed {
+            return (.review, "\(reason) But DevSweep couldn't check it for ignored files like .env, which would be deleted too.")
+        }
         if verdict == .safe && !f.ignoredWork.isEmpty {
             let shown = f.ignoredWork.prefix(3).joined(separator: ", ")
             let more = f.ignoredWork.count > 3 ? " and \(f.ignoredWork.count - 3) more" : ""
@@ -113,6 +121,9 @@ public enum WorktreeRules {
         }
         if let user = f.inUseBy {
             return (.keep, "In use by \(user).")
+        }
+        if let key = f.configCommand {
+            return (.keep, "Its git settings run a program (\(key)), so DevSweep didn't look inside. Check it yourself.")
         }
         if f.statusFailed {
             return (.keep, "Couldn't read git status.")
@@ -277,12 +288,20 @@ public struct WorktreeScanner {
         f.isDetached = entry.isDetached
         f.inUseBy = processes.user(of: path)
 
+        if let risk = GitSafety.commandsInRepoConfig(path) {
+            f.configCommand = risk
+            return f
+        }
         let status = git(path, ["status", "--porcelain=v1", "--untracked-files=normal"])
         if status.ok {
             for line in status.stdout.split(separator: "\n") where !line.isEmpty {
                 if line.hasPrefix("??") { f.untrackedFiles += 1 } else { f.trackedChanges += 1 }
             }
-            f.ignoredWork = GitSafety.ignoredWork(in: path)
+            if let ignored = GitSafety.ignoredWork(in: path) {
+                f.ignoredWork = ignored
+            } else {
+                f.ignoredCheckFailed = true
+            }
         } else {
             f.statusFailed = true
         }
@@ -351,13 +370,14 @@ public enum GitSafety {
     /// Gitignored files in `dir` that look like secrets or local data. Ignored
     /// folders are searched too, except generated ones like node_modules.
     /// Symlinks don't count: removing one loses nothing.
-    public static func ignoredWork(in dir: String) -> [String] {
-        let result = Shell.run("git", ["-C", dir, "status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all"])
-        guard result.ok else { return [] }
-        return result.stdout.split(separator: "\n").compactMap { line -> String? in
+    /// Nil if git couldn't list them: then they're unknown, not absent.
+    public static func ignoredWork(in dir: String) -> [String]? {
+        // -z: names aren't quoted or escaped, so `geheim_ü.env` stays readable.
+        let result = Shell.run("git", ["-C", dir, "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"])
+        guard result.ok else { return nil }
+        return result.stdout.split(separator: "\0").compactMap { line -> String? in
             guard line.hasPrefix("!! ") else { return nil }
-            var path = String(line.dropFirst(3))
-            if path.hasPrefix("\""), path.hasSuffix("\""), path.count >= 2 { path = String(path.dropFirst().dropLast()) }
+            let path = String(line.dropFirst(3))
             let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
             let parts = trimmed.split(separator: "/").map(String.init)
             if parts.dropLast().contains(where: { FileUtils.generatedDirNames.contains($0) }) { return nil }
@@ -371,6 +391,16 @@ public enum GitSafety {
     public static func risksOfDeletingClone(_ repo: String, folder: String) -> (keep: [String], review: [String]) {
         var keep: [String] = []
         var review: [String] = []
+        if let risk = commandsInRepoConfig(repo) {
+            return (["git settings that run a program (\(risk))"], [])
+        }
+        for remote in localRemotes(repo) {
+            if FileUtils.isSameOrUnder(remote, folder) {
+                keep.append("its remote inside the same folder")
+            } else if FileUtils.isSameOrUnder(remote, "/private/tmp") {
+                review.append("its remote in another temporary folder")
+            }
+        }
         let status = Shell.run("git", ["-C", repo, "status", "--porcelain=v1"])
         if !status.ok { keep.append("couldn't read git status") }
         else if !status.trimmed.isEmpty { keep.append("uncommitted changes") }
@@ -388,8 +418,68 @@ public enum GitSafety {
             let missing = Int(Shell.run("git", ["-C", repo, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes"]).trimmed) ?? 1
             if missing > 0 { review.append(WorktreeRules.plural(missing, "commit") + " not on any remote") }
         }
-        let ignored = ignoredWork(in: repo)
-        if !ignored.isEmpty { review.append("ignored files like " + ignored.prefix(2).joined(separator: ", ")) }
+        if let ignored = ignoredWork(in: repo) {
+            if !ignored.isEmpty { review.append("ignored files like " + ignored.prefix(2).joined(separator: ", ")) }
+        } else {
+            review.append("ignored files that couldn't be checked")
+        }
         return (keep, review)
+    }
+
+    /// The Git LFS settings `git lfs install --local` writes. They're the only filters allowed.
+    static let knownFilters: Set<String> = [
+        "git-lfs clean -- %f", "git-lfs smudge -- %f", "git-lfs filter-process",
+        "git-lfs smudge --skip -- %f", "git-lfs filter-process --skip",
+    ]
+
+    /// The first setting in the repository's own config (not your global one) that makes
+    /// `git status` run a program, or a note if the config couldn't be read. Nil if none.
+    public static func commandsInRepoConfig(_ dir: String) -> String? {
+        let result = Shell.run("git", ["-C", dir, "config", "--list", "--show-scope", "-z"], timeout: 30)
+        guard result.ok else { return "couldn't read its git config" }
+        return riskyConfig(result.stdout)
+    }
+
+    /// Parses `git config --list --show-scope -z`: `scope\0key\nvalue\0` entries.
+    static func riskyConfig(_ output: String) -> String? {
+        let fields = output.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        var i = 0
+        while i + 1 < fields.count {
+            let scope = fields[i], entry = fields[i + 1]
+            i += 2
+            guard scope == "local" || scope == "worktree" else { continue }
+            let parts = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            let key = parts[0].lowercased()
+            let value = parts.count > 1 ? String(parts[1]) : ""
+            let name = key.split(separator: ".")
+            guard name.count >= 3, name.first == "filter",
+                  ["clean", "smudge", "process"].contains(name.last!) else { continue }
+            if !value.isEmpty && !knownFilters.contains(value) { return key }
+        }
+        return nil
+    }
+
+    /// Remotes that are folders on this Mac, as canonical paths.
+    static func localRemotes(_ repo: String) -> [String] {
+        let result = Shell.run("git", ["-C", repo, "config", "--get-regexp", "^remote\\..*\\.url$"], timeout: 30)
+        return result.stdout.split(separator: "\n").compactMap { line in
+            guard let space = line.firstIndex(of: " ") else { return nil }
+            return localPath(of: String(line[line.index(after: space)...]), relativeTo: repo)
+        }
+    }
+
+    /// The folder a remote URL points to, or nil for a network remote.
+    static func localPath(of url: String, relativeTo repo: String) -> String? {
+        var path = url
+        if path.hasPrefix("file://") {
+            path = String(path.dropFirst("file://".count))
+        } else if path.contains("://") {
+            return nil
+        } else if let colon = path.firstIndex(of: ":"), !path[..<colon].contains("/") {
+            return nil // user@host:path
+        }
+        if path.hasPrefix("~") { path = FileUtils.expand(path) }
+        if !path.hasPrefix("/") { path = repo + "/" + path }
+        return FileUtils.canonical(path)
     }
 }
