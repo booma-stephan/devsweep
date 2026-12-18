@@ -293,7 +293,6 @@ struct SettingsView: View {
             folders.tabItem { Label("Folders", systemImage: "folder") }
         }
         .frame(width: 560)
-        .translucentWindow()
     }
 
     private var general: some View {
@@ -323,7 +322,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: 380)
     }
@@ -331,20 +329,7 @@ struct SettingsView: View {
     private var folders: some View {
         Form { FoldersSection() }
             .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .frame(height: 520)
-    }
-}
-
-extension View {
-    /// Translucent, like the menu bar panel, where macOS supports it.
-    @ViewBuilder
-    func translucentWindow() -> some View {
-        if #available(macOS 15, *) {
-            containerBackground(.thinMaterial, for: .window)
-        } else {
-            self
-        }
     }
 }
 
