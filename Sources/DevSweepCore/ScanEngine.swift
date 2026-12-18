@@ -24,7 +24,8 @@ public final class ScanEngine {
             progress("Checking the GitHub CLI…")
             let github = GitHubPRCache()
             githubAvailable = github.isAvailable
-            let scanner = WorktreeScanner(settings: settings, processes: processes, prLookup: github.lookup)
+            let scanner = WorktreeScanner(settings: settings, processes: processes, prLookup: github.lookup,
+                                          sessions: .recent(days: settings.sessionDays))
             progress("Finding git repositories…")
             let repos = scanner.discoverRepos()
             let found = scanner.scan(repos: repos, progress: progress)
@@ -77,11 +78,21 @@ public struct Revalidator {
     let settings: ScanSettings
     let processes: ProcessSnapshot
     let prLookup: WorktreeScanner.PRLookup
+    let sessions: SessionLogs
+    let backup: BackupHealth
 
-    public init(settings: ScanSettings, processes: ProcessSnapshot, prLookup: @escaping WorktreeScanner.PRLookup) {
+    public init(
+        settings: ScanSettings,
+        processes: ProcessSnapshot,
+        prLookup: @escaping WorktreeScanner.PRLookup,
+        sessions: SessionLogs,
+        backup: BackupHealth
+    ) {
         self.settings = settings
         self.processes = processes
         self.prLookup = prLookup
+        self.sessions = sessions
+        self.backup = backup
     }
 
     /// Nil if the item can still be cleaned, otherwise why not.
@@ -89,7 +100,8 @@ public struct Revalidator {
         let now: (Verdict, String)?
         switch item.action {
         case let .removeWorktree(repo, path):
-            now = WorktreeScanner(settings: settings, processes: processes, prLookup: prLookup).recheck(repo: repo, path: path)
+            now = WorktreeScanner(settings: settings, processes: processes, prLookup: prLookup, sessions: sessions)
+                .recheck(repo: repo, path: path)
             if now == nil { return "It's no longer a worktree of \((repo as NSString).lastPathComponent)." }
         case let .deletePath(path) where item.id.hasPrefix("tmp:"):
             now = BuildCacheScanner(settings: settings, processes: processes, knownWorktrees: []).judgeTempFolder(path)
@@ -99,6 +111,8 @@ public struct Revalidator {
                 return "Changed since the scan; scan again."
             }
             now = nil
+        case .command where item.id == SystemScanner.snapshotsID:
+            now = SystemScanner.judgeSnapshots(backup)
         case .command, .none:
             now = nil
         }

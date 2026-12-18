@@ -42,6 +42,8 @@ A worktree is **kept** if any of these is true:
 
 It goes to **review** instead of safe if it holds gitignored files that look like secrets or data (`.env*`, keys, certificates, local databases), because `git worktree remove` deletes ignored files without asking.
 
+It also goes to **review** when a Codex or Claude Code session from somewhere else, active in the last 3 days (or your "keep" setting, if longer), mentions files inside it. Agents sometimes borrow a toolchain or package cache from another worktree, and a process check can't see that.
+
 It's **safe** when its PR was merged or closed and the worktree's HEAD is the PR's head commit (this works with squash merges), or, when there's no PR, when every commit is already on the remote.
 
 Anything in between is listed for **review** and not selected.
@@ -73,6 +75,7 @@ For pull request status, install the [GitHub CLI](https://cli.github.com) and ru
 - Scans once a day (or every 6 hours, weekly, never).
 - After a scheduled scan it tells you when more than 5 GB can be cleaned. It only cleans by itself if you turn on **Clean safe items automatically**.
 - Time Machine local snapshots keep deleted files on disk, so freed space may not show up right away. Select the **Time Machine local snapshots** item (or turn on the setting) to release them.
+- If Time Machine hasn't completed a backup in the last 14 days, DevSweep warns you, leaves its local snapshots unselected and never releases them by itself. They may be the only way to get a deleted file back.
 - Every item is checked again right before it's cleaned. Anything that changed or came into use since the scan is skipped.
 
 ## Try it without cleaning anything
@@ -87,11 +90,14 @@ prints what a scan finds and exits. It never deletes anything.
 
 Everything runs on your Mac. DevSweep has no analytics and no network code of its own. The only network access is `gh pr list` for your own repositories, through your own GitHub CLI login.
 
-Folder discovery reads only folder paths: the keys of `projects` in `~/.claude.json` and the `folder` entry of each editor `workspace.json`. Nothing else in those files is read, and the discovered list isn't stored. Settings keep only the folders you added or turned off, in the app's own preferences.
+Folder discovery reads only folder paths: the keys of `projects` in `~/.claude.json` and the `folder` entry of each editor `workspace.json`. Nothing else in those files is read, and the discovered list isn't stored. To see whether a session uses another worktree, DevSweep searches recent Codex and Claude Code session logs for worktree paths. It also reads the dates of your Time Machine backups. None of this is stored or sent.
+
+Settings keep only the folders you added or turned off, in the app's own preferences.
 
 ## Known limits
 
 - Sizes come from `du`. pnpm hard-links `node_modules` into its store, so removing a worktree can free less than the size shown.
+- The session check covers Codex and Claude Code, not Cursor or other agents. It finds written-out paths. It misses relative paths (`../other/.cache`), and a session that only looked at a worktree also sends it to review.
 - DevSweep can't know you plan to return to a merged worktree. The 3-day rule and the review list are there for that.
 
 ## License

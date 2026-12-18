@@ -252,6 +252,8 @@ public struct PackageCacheScanner {
 
 /// Time Machine snapshots, unusable simulators, old device symbols, swap, old installers.
 public struct SystemScanner {
+    static let snapshotsID = "system:tm-snapshots"
+
     let now: Date
 
     public init(now: Date = Date()) {
@@ -260,7 +262,9 @@ public struct SystemScanner {
 
     public func scan() -> [Candidate] {
         var result: [Candidate] = []
-        result += timeMachineSnapshots()
+        let backup = BackupHealth.current()
+        result += backupWarning(backup)
+        result += timeMachineSnapshots(backup)
         if Toolchain.hasDeveloperTools {
             result += unavailableSimulators()
         }
@@ -270,16 +274,38 @@ public struct SystemScanner {
         return result
     }
 
-    func timeMachineSnapshots() -> [Candidate] {
+    /// Advice when Time Machine is set up but hasn't completed a backup lately.
+    func backupWarning(_ backup: BackupHealth) -> [Candidate] {
+        guard backup != .notSetUp, backup != .unknown, !backup.isRecent(now: now) else { return [] }
+        return [Candidate(
+            id: "system:backup-stale",
+            category: .system,
+            title: "Time Machine has no recent backup",
+            verdict: .review,
+            reason: "\(backup.summary) Deleted files may not be recoverable. Check System Settings → General → Time Machine.",
+            action: .none,
+            measureSize: false
+        )]
+    }
+
+    static func judgeSnapshots(_ backup: BackupHealth, now: Date = Date()) -> (Verdict, String) {
+        let reason = "They keep deleted files on disk."
+        return backup.isRecent(now: now)
+            ? (.safe, "\(reason) \(backup.summary)")
+            : (.review, "\(reason) \(backup.summary) These snapshots may be the only way to get deleted files back.")
+    }
+
+    func timeMachineSnapshots(_ backup: BackupHealth) -> [Candidate] {
         let list = Shell.run("tmutil", ["listlocalsnapshots", "/"], timeout: 30)
         let count = list.stdout.split(separator: "\n").filter { $0.contains("com.apple.TimeMachine") }.count
         guard count > 0 else { return [] }
+        let (verdict, reason) = Self.judgeSnapshots(backup, now: now)
         return [Candidate(
-            id: "system:tm-snapshots",
+            id: Self.snapshotsID,
             category: .system,
             title: "Time Machine local snapshots (\(count))",
-            verdict: .safe,
-            reason: "They keep deleted files on disk. Backups on your backup drive aren't affected.",
+            verdict: verdict,
+            reason: reason,
             action: .command("tmutil", ["thinlocalsnapshots", "/", "107374182400", "4"]),
             measureSize: false
         )]
