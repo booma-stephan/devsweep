@@ -6,6 +6,9 @@ public enum Cleaner {
     /// came into use since the scan is skipped.
     public static func clean(_ item: Candidate, processes: ProcessSnapshot, codeFolders: [String] = []) -> String? {
         guard item.isActionable else { return "This item can't be cleaned." }
+        if item.deletesFolder && !processes.isComplete {
+            return "Couldn't check which folders are in use; skipped. Try again in a moment."
+        }
         if let path = item.path, let user = processes.user(of: path) {
             return "Now in use by \(user); skipped."
         }

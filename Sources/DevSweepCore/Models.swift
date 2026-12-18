@@ -82,6 +82,14 @@ public struct Candidate: Identifiable, Sendable {
         self.minSizeToShow = minSizeToShow
     }
 
+    /// Removes a worktree or deletes a folder, rather than running a command.
+    public var deletesFolder: Bool {
+        switch action {
+        case .removeWorktree, .deletePath: true
+        case .command, .none: false
+        }
+    }
+
     /// Can be selected and cleaned.
     public var isActionable: Bool { action != .none && verdict != .keep }
 }
