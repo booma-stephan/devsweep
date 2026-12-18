@@ -60,7 +60,7 @@ struct MenuView: View {
             Divider()
             footer
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 460)
         .onAppear { model.refreshDiskSpace() }
     }
@@ -140,9 +140,11 @@ struct MenuView: View {
                         }
                     }
                 }
-                .padding(.trailing, 6)
             }
-            .frame(height: 420)
+            // As tall as the list, up to a limit, so a short list leaves no empty space.
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+            .scrollBounceBehavior(.basedOnSize)
         }
         if !model.githubAvailable && !model.candidates.isEmpty {
             Text("The GitHub CLI (gh) isn't signed in, so PR status is unknown. Worktrees are judged by pushed commits only.")
@@ -239,11 +241,12 @@ struct CandidateRow: View {
                     .frame(width: 16)
             }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+                // The marker goes after the title, so every title starts at the same place.
+                HStack(spacing: 6) {
+                    Text(item.title).lineLimit(1).truncationMode(.middle)
                     if item.verdict == .review {
                         Circle().fill(.orange).frame(width: 6, height: 6).help("Check before cleaning")
                     }
-                    Text(item.title).lineLimit(1).truncationMode(.middle)
                 }
                 Text(item.reason)
                     .font(.caption)
@@ -285,6 +288,14 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
+        TabView {
+            general.tabItem { Label("General", systemImage: "gearshape") }
+            folders.tabItem { Label("Folders", systemImage: "folder") }
+        }
+        .frame(width: 560)
+    }
+
+    private var general: some View {
         Form {
             Section("Background") {
                 Toggle("Open at login", isOn: $launchAtLogin)
@@ -309,10 +320,16 @@ struct SettingsView: View {
             Section("Worktrees") {
                 Stepper("Keep anything changed in the last \(minIdleDays) days", value: $minIdleDays, in: 0...60)
             }
-            FoldersSection()
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 680)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: 380)
+    }
+
+    private var folders: some View {
+        Form { FoldersSection() }
+            .formStyle(.grouped)
+            .frame(height: 520)
     }
 }
 
@@ -358,9 +375,9 @@ struct FirstRunBanner: View {
                     .buttonStyle(.borderless)
             }
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task {
             let found = await Task.detached(priority: .userInitiated) {
                 Prefs.folderChoice.folders(discovered: FolderDiscovery().discover()).count
