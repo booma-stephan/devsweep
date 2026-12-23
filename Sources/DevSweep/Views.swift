@@ -282,7 +282,6 @@ struct CandidateRow: View {
 struct SettingsView: View {
     @AppStorage(Prefs.lowSpaceGB) private var lowSpaceGB = 30
     @AppStorage(Prefs.scanIntervalHours) private var scanIntervalHours = 24
-    @AppStorage(Prefs.autoClean) private var autoClean = false
     @AppStorage(Prefs.thinAfterClean) private var thinAfterClean = false
     @AppStorage(Prefs.minIdleDays) private var minIdleDays = 3
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -291,6 +290,7 @@ struct SettingsView: View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             folders.tabItem { Label("Folders", systemImage: "folder") }
+            SafetySettings().tabItem { Label("Safety", systemImage: "lock.shield") }
         }
         .frame(width: 560)
     }
@@ -313,7 +313,6 @@ struct SettingsView: View {
                     Text("Never").tag(0)
                 }
                 Stepper("Warn when free space drops below \(lowSpaceGB) GB", value: $lowSpaceGB, in: 5...500, step: 5)
-                Toggle("Clean safe items automatically after a scheduled scan", isOn: $autoClean)
                 Toggle("Release Time Machine local snapshots after every clean", isOn: $thinAfterClean)
                     .help("Makes freed space show up right away, but the snapshots are then gone as a way to undo. Skipped when Time Machine hasn't completed a backup in the last 14 days.")
             }
@@ -323,7 +322,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: 380)
+        .frame(height: 350)
     }
 
     private var folders: some View {

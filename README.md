@@ -71,6 +71,25 @@ The source around it isn't touched, uncommitted changes included. Other large fi
 - **Preview simulators** are **safe** when Xcode is closed and they weren't used in the last day.
 - **Archives** go to **review**. You need them to read crash reports from that build.
 
+## What it never deletes
+
+**Always protected:** system folders, passwords and keys (`~/.ssh`, `~/.aws`, Keychains and similar), mail, messages, app data, and Codex and Claude Code session logs. There is no setting to turn this off.
+
+**Protected until you allow them:** Desktop, Documents, Downloads, Pictures, Movies, Music and iCloud Drive. If you keep code in one of these, allow it in **Settings → Safety**.
+
+**Your own:** add any folder with **Protect Folder…**.
+
+Protection covers everything inside a folder, and any folder that contains it. DevSweep follows symlinks before checking, and checks again right before every deletion.
+
+## Asking before deleting
+
+Choose in **Settings → Safety**:
+
+- **Always ask me** (the default): nothing is deleted without your click.
+- **Ask the first time, then clean automatically:** when you clean something, the confirmation lists the kinds that are new. Leave the box ticked, and DevSweep cleans that kind by itself after later scheduled scans, if the item passes every check.
+
+Approval for worktrees and build output counts for one project only. You can take back any approval in Settings. Simulators, simulator runtimes, archives, Time Machine snapshots, macOS installers and anything marked for review are never cleaned automatically.
+
 ## Where it deletes from
 
 Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, single Xcode archives, recognised build folders inside a git checkout, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
@@ -96,7 +115,7 @@ For pull request status, install the [GitHub CLI](https://cli.github.com) and ru
 
 - Shows available space the way Finder does (free space plus what macOS can purge on request), refreshed every minute. Notifies you when it drops below 30 GB.
 - Scans once a day (or every 6 hours, weekly, never).
-- After a scheduled scan it tells you when more than 5 GB can be cleaned. It only cleans by itself if you turn on **Clean safe items automatically**.
+- After a scheduled scan it tells you when more than 5 GB can be cleaned. It only cleans by itself what you approved, see [Asking before deleting](#asking-before-deleting).
 - Time Machine local snapshots keep deleted files on disk, so freed space may not show up right away. Select the **Time Machine local snapshots** item (or turn on the setting) to release them.
 - If Time Machine hasn't completed a backup in the last 14 days, DevSweep warns you, leaves its local snapshots unselected and never releases them by itself. They may be the only way to get a deleted file back.
 - Every item is checked again right before it's cleaned. Anything that changed or came into use since the scan is skipped.
@@ -114,6 +133,8 @@ prints what a scan finds and exits. It never deletes anything.
 Everything runs on your Mac. DevSweep has no analytics and no network code of its own. The only network access is `gh pr list` for your own repositories, through your own GitHub CLI login.
 
 Folder discovery reads only folder paths: the keys of `projects` in `~/.claude.json` and the `folder` entry of each editor `workspace.json`. Nothing else in those files is read, and the discovered list isn't stored. To see whether a session uses another worktree, DevSweep searches recent Codex and Claude Code session logs for worktree paths. It also reads the dates of your Time Machine backups. None of this is stored or sent.
+
+DevSweep keeps a list of what it cleaned, with paths, in `~/Library/Logs/DevSweep/history.jsonl` on your Mac. You can delete it any time.
 
 Settings keep only the folders you added or turned off, in the app's own preferences.
 

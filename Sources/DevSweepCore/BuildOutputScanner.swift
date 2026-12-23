@@ -30,6 +30,7 @@ public struct BuildOutputScanner {
 
     func scan(checkout: String) -> [Candidate] {
         let builds = Self.buildFolders(in: checkout)
+        let project = builds.isEmpty ? nil : WorktreeScanner.mainRepo(ofWorktree: checkout)
         var result = builds.map { path, kind in
             let (verdict, reason) = judge(path, kind: kind, checkout: checkout)
             return Candidate(
@@ -41,7 +42,8 @@ public struct BuildOutputScanner {
                 verdict: verdict,
                 reason: reason,
                 action: .deletePath(path),
-                minSizeToShow: 50_000_000
+                minSizeToShow: 50_000_000,
+                project: project
             )
         }
         if let rest = unrecognisedCache(in: checkout, builds: builds.map(\.0)) { result.append(rest) }

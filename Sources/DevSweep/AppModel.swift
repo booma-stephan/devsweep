@@ -6,7 +6,12 @@ import Observation
 enum Prefs {
     static let lowSpaceGB = "lowSpaceGB"
     static let scanIntervalHours = "scanIntervalHours"
-    static let autoClean = "autoClean"
+    static let approvalMode = "approvalMode"
+    static let approvals = "approvals"
+    static let allowedFolders = "allowedFolders"
+    static let protectedFolders = "protectedFolders"
+    /// The old switch that cleaned everything safe. Read once, to carry the choice over.
+    static let oldAutoClean = "autoClean"
     static let thinAfterClean = "thinAfterClean"
     static let minIdleDays = "minIdleDays"
     static let autoDiscover = "autoDiscoverFolders"
@@ -20,12 +25,43 @@ enum Prefs {
         UserDefaults.standard.register(defaults: [
             lowSpaceGB: 30,
             scanIntervalHours: 24,
-            autoClean: false,
+            approvalMode: ApprovalMode.ask.rawValue,
             thinAfterClean: false,
             minIdleDays: 3,
             autoDiscover: true,
             foldersReviewed: false,
         ])
+    }
+
+    /// People who had automatic cleaning on keep it, but approve each kind once first.
+    static func migrate() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: oldAutoClean) != nil else { return }
+        if d.bool(forKey: oldAutoClean) { d.set(ApprovalMode.afterFirst.rawValue, forKey: approvalMode) }
+        d.removeObject(forKey: oldAutoClean)
+    }
+
+    static var mode: ApprovalMode {
+        UserDefaults.standard.string(forKey: approvalMode).flatMap(ApprovalMode.init) ?? .ask
+    }
+
+    static var approvedRules: [ApprovalRule] {
+        get {
+            UserDefaults.standard.data(forKey: approvals)
+                .flatMap { try? JSONDecoder().decode([ApprovalRule].self, from: $0) } ?? []
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: approvals) }
+    }
+
+    static var protection: Protection {
+        get {
+            let d = UserDefaults.standard
+            return Protection(allowed: d.stringArray(forKey: allowedFolders) ?? [], added: d.stringArray(forKey: protectedFolders) ?? [])
+        }
+        set {
+            UserDefaults.standard.set(newValue.allowed, forKey: allowedFolders)
+            UserDefaults.standard.set(newValue.added, forKey: protectedFolders)
+        }
     }
 
     static var folderChoice: FolderChoice {
@@ -49,7 +85,7 @@ enum Prefs {
     /// Discovers folders, so call it off the main thread.
     static var settings: ScanSettings {
         register()
-        let base = ScanSettings(minIdleDays: Double(UserDefaults.standard.integer(forKey: minIdleDays)))
+        let base = ScanSettings(minIdleDays: Double(UserDefaults.standard.integer(forKey: minIdleDays)), protection: protection)
         return folderChoice.scanSettings(discovered: FolderDiscovery().discover(), base: base)
     }
 }
@@ -86,6 +122,7 @@ final class AppModel {
 
     init() {
         Prefs.register()
+        Prefs.migrate()
         refreshDiskSpace()
         Notifier.requestPermission()
         timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
@@ -167,25 +204,31 @@ final class AppModel {
         guard scheduled else { return }
         let safe = candidates.filter { selection.contains($0.id) }
         let bytes = safe.compactMap(\.sizeBytes).reduce(0, +)
-        if UserDefaults.standard.bool(forKey: Prefs.autoClean), !safe.isEmpty {
-            await clean(safe, notify: true)
-        } else if bytes >= 5_000_000_000 {
+        let automatic = Approvals.automatic(safe, mode: Prefs.mode, approved: Prefs.approvedRules)
+        let waiting = bytes - automatic.compactMap(\.sizeBytes).reduce(0, +)
+        if !automatic.isEmpty { await clean(automatic, automatic: true) }
+        if waiting >= 5_000_000_000 {
             Notifier.post(
-                title: "\(ByteFormat.string(bytes)) can be cleaned",
-                body: "Open DevSweep to review it."
+                title: "\(ByteFormat.string(waiting)) can be cleaned",
+                body: automatic.isEmpty ? "Open DevSweep to review it." : "You haven't approved these kinds yet. Open DevSweep to review them."
             )
         }
     }
 
     func cleanSelected() async {
         let items = candidates.filter { selection.contains($0.id) }
-        guard !items.isEmpty, !isBusy, confirm(items) else { return }
+        guard !items.isEmpty, !isBusy, let approved = confirm(items) else { return }
         // A scheduled scan may have started while the dialog was open.
         guard !isBusy else { return }
-        await clean(items, notify: false)
+        let failed = await clean(items, automatic: false)
+        // Only what was really cleaned counts as approved.
+        let cleaned = Set(Approvals.rules(for: items.filter { !failed.contains($0.id) }))
+        let known = Prefs.approvedRules
+        Prefs.approvedRules = known + approved.filter { cleaned.contains($0) && !known.map(\.key).contains($0.key) }
     }
 
-    private func confirm(_ items: [Candidate]) -> Bool {
+    /// Nil if cancelled, otherwise the kinds to clean automatically from now on.
+    private func confirm(_ items: [Candidate]) -> [ApprovalRule]? {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         let size = ByteFormat.string(items.compactMap(\.sizeBytes).reduce(0, +))
@@ -195,12 +238,24 @@ final class AppModel {
             but commits on a detached HEAD that aren't on a remote can be lost. Caches are deleted for good, \
             not moved to the Trash. Simulators are reset, which deletes their apps and data. Each item is checked again first, and anything that changed since the scan is skipped.
             """
+        let known = Set(Prefs.approvedRules.map(\.key))
+        let new = Prefs.mode == .afterFirst ? Approvals.rules(for: items).filter { !known.contains($0.key) } : []
+        if !new.isEmpty {
+            let shown = new.prefix(6).map(\.label).joined(separator: "\n• ")
+            alert.informativeText += "\n\nNew kinds in this selection:\n• \(shown)" + (new.count > 6 ? "\n• and \(new.count - 6) more" : "")
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Clean these kinds automatically next time, if they pass every check"
+            alert.suppressionButton?.state = .on
+        }
         alert.addButton(withTitle: "Clean")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return alert.suppressionButton?.state == .on ? new : []
     }
 
-    private func clean(_ items: [Candidate], notify: Bool) async {
+    /// Returns the ids of items that weren't cleaned.
+    @discardableResult
+    private func clean(_ items: [Candidate], automatic: Bool) async -> Set<String> {
         isCleaning = true
         failures = []
         let before = FileUtils.diskSpace().freeNow
@@ -220,9 +275,12 @@ final class AppModel {
                 Task { @MainActor in self.status = message }
                 if let problem = revalidator.problem(with: item, scannedAt: scannedAt) {
                     failed.append(Failure(id: item.id, title: item.title, message: problem))
+                    CleanupHistory.record(item, automatic: automatic, error: problem)
                     continue
                 }
-                if let error = Cleaner.clean(item, processes: processes, codeFolders: settings.codeFolders) {
+                let error = Cleaner.clean(item, processes: processes, codeFolders: settings.codeFolders, protection: settings.protection)
+                CleanupHistory.record(item, automatic: automatic, error: error)
+                if let error {
                     failed.append(Failure(id: item.id, title: item.title, message: error))
                 }
             }
@@ -253,8 +311,9 @@ final class AppModel {
             cleanupNote = [cleanupNote, kept].compactMap { $0 }.joined(separator: "\n\n")
         }
 
-        if notify {
+        if automatic {
             Notifier.post(title: "DevSweep freed \(ByteFormat.string(freed))", body: status)
         }
+        return Set(failed.map(\.id))
     }
 }

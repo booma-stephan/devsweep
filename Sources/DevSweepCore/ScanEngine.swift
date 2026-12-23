@@ -48,6 +48,7 @@ public final class ScanEngine {
         progress("Checking the system…")
         all += SystemScanner().scan()
 
+        settings.protection.apply(to: &all)
         if !processes.isComplete { Self.markUnchecked(&all) }
 
         progress("Measuring sizes…")
