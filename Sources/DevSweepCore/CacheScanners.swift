@@ -325,7 +325,7 @@ public struct SystemScanner {
         let size = udids.compactMap { FileUtils.allocatedSize(devicesDir + "/" + $0) }.reduce(0, +)
         return [Candidate(
             id: "system:simulators",
-            category: .system,
+            category: .xcode,
             title: "Unavailable simulators (\(udids.count))",
             detail: FileUtils.abbreviate(devicesDir),
             sizeBytes: size,
@@ -351,7 +351,7 @@ public struct SystemScanner {
                 let idle = FileUtils.idleDays(since: date, now: now) ?? 0
                 result.append(Candidate(
                     id: "system:devicesupport:" + dir,
-                    category: .system,
+                    category: .xcode,
                     title: "\(platform) symbols · \((dir as NSString).lastPathComponent)",
                     detail: FileUtils.abbreviate(dir),
                     path: dir,
