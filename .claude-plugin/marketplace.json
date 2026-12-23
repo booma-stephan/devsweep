@@ -1,0 +1,12 @@
+{
+  "name": "devsweep",
+  "owner": { "name": "DevSweep" },
+  "metadata": { "description": "Keeps disk space free while coding agents work" },
+  "plugins": [
+    {
+      "name": "devsweep",
+      "source": "./agent-plugins/claude",
+      "description": "Checks free disk space before heavy commands and cleans only what you approved in the DevSweep app"
+    }
+  ]
+}

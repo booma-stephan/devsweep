@@ -1,0 +1,8 @@
+{
+  "name": "devsweep",
+  "version": "0.2.0",
+  "description": "Checks free disk space before heavy commands and cleans only what you approved in the DevSweep app",
+  "author": { "name": "DevSweep" },
+  "homepage": "https://github.com/booma-stephan/devsweep",
+  "license": "MIT"
+}

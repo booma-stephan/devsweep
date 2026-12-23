@@ -19,6 +19,11 @@ enum Prefs {
     static let disabledFolders = "disabledFolders"
     static let foldersReviewed = "foldersReviewed"
     static let lastScan = "lastScan"
+    static let agentTargetGB = "agentTargetGB"
+    static let agentMinimumGB = "agentMinimumGB"
+    static let lastAgentCheck = "lastAgentCheck"
+    static let lastSafeBytes = "lastSafeBytes"
+    static let lastReviewBytes = "lastReviewBytes"
     static let lastLowSpaceAlert = "lastLowSpaceAlert"
 
     static func register() {
@@ -28,6 +33,8 @@ enum Prefs {
             approvalMode: ApprovalMode.ask.rawValue,
             thinAfterClean: false,
             minIdleDays: 3,
+            agentTargetGB: 20,
+            agentMinimumGB: 5,
             autoDiscover: true,
             foldersReviewed: false,
         ])
@@ -197,6 +204,12 @@ final class AppModel {
         githubAvailable = result.githubAvailable
         lastScan = result.date
         UserDefaults.standard.set(result.date, forKey: Prefs.lastScan)
+        // Only totals, so `DevSweep status` can show them.
+        func total(_ verdict: Verdict) -> Int64 {
+            candidates.filter { $0.verdict == verdict && $0.isActionable }.compactMap(\.sizeBytes).reduce(0, +)
+        }
+        UserDefaults.standard.set(total(.safe), forKey: Prefs.lastSafeBytes)
+        UserDefaults.standard.set(total(.review), forKey: Prefs.lastReviewBytes)
         isScanning = false
         status = ""
         refreshDiskSpace()
@@ -263,27 +276,18 @@ final class AppModel {
         let scannedAt = lastScan ?? .distantPast
 
         let (failed, backup): ([Failure], BackupHealth) = await Task.detached(priority: .utility) {
-            let settings = Prefs.settings
-            let processes = ProcessSnapshot.capture()
-            let github = GitHubPRCache()
             let backup = BackupHealth.current()
-            let revalidator = Revalidator(settings: settings, processes: processes, prLookup: github.lookup,
-                                          sessions: .recent(days: settings.sessionDays), backup: backup)
-            var failed: [Failure] = []
-            for (index, item) in items.enumerated() {
+            guard let lock = CleanupLock(wait: 60) else {
+                return (items.map { Failure(id: $0.id, title: $0.title, message: "Another DevSweep is cleaning right now. Try again in a moment.") }, backup)
+            }
+            defer { withExtendedLifetime(lock) {} }
+            let outcome = CleanupRunner(settings: Prefs.settings, backup: backup).run(
+                items, scannedAt: scannedAt, trigger: automatic ? .scheduled : .manual,
+                progress: { index, item in
                 let message = "Cleaning \(index + 1) of \(items.count): \(item.title)"
                 Task { @MainActor in self.status = message }
-                if let problem = revalidator.problem(with: item, scannedAt: scannedAt) {
-                    failed.append(Failure(id: item.id, title: item.title, message: problem))
-                    CleanupHistory.record(item, automatic: automatic, error: problem)
-                    continue
-                }
-                let error = Cleaner.clean(item, processes: processes, codeFolders: settings.codeFolders, protection: settings.protection)
-                CleanupHistory.record(item, automatic: automatic, error: error)
-                if let error {
-                    failed.append(Failure(id: item.id, title: item.title, message: error))
-                }
-            }
+            })
+            let failed = outcome.problems.map { Failure(id: $0.item.id, title: $0.item.title, message: $0.message) }
             if thin, backup.isRecent() {
                 Task { @MainActor in self.status = "Releasing Time Machine snapshots…" }
                 Cleaner.thinTimeMachineSnapshots()

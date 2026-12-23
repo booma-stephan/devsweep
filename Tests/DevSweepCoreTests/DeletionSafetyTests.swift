@@ -96,11 +96,11 @@ final class DeletionSafetyTests: XCTestCase {
 
     func testHistory() throws {
         let file = home + "/logs/history.jsonl"
-        CleanupHistory.record(build("/p"), automatic: true, error: nil, to: file)
-        CleanupHistory.record(build("/p"), automatic: false, error: "Refused", to: file)
+        CleanupHistory.record(build("/p"), trigger: .agent, error: nil, to: file)
+        CleanupHistory.record(build("/p"), trigger: .manual, error: "Refused", to: file)
         let lines = try String(contentsOfFile: file, encoding: .utf8).split(separator: "\n")
         XCTAssertEqual(lines.count, 2)
-        XCTAssertTrue(lines[0].contains("\"automatic\":true"))
+        XCTAssertTrue(lines[0].contains("\"trigger\":\"agent\""))
         XCTAssertTrue(lines[1].contains("\"error\":\"Refused\""))
     }
 }

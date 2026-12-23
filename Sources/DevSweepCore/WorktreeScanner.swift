@@ -263,6 +263,15 @@ public struct WorktreeScanner {
         return (candidates, candidates.compactMap(\.path))
     }
 
+    /// The worktrees of `repo`, without judging them.
+    static func worktreePaths(of repo: String) -> [String] {
+        let list = Shell.run("git", ["-C", repo, "worktree", "list", "--porcelain"])
+        guard list.ok else { return [] }
+        return WorktreePorcelain.parse(list.stdout)
+            .filter { !$0.isMain && !$0.isBare && !$0.isPrunable && FileUtils.isDirectory($0.path) }
+            .map { FileUtils.canonical($0.path) }
+    }
+
     /// Re-reads one worktree, e.g. right before removing it.
     public func recheck(repo: String, path: String) -> (Verdict, String)? {
         let list = Shell.run("git", ["-C", repo, "worktree", "list", "--porcelain"])

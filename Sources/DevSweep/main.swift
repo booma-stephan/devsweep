@@ -1,6 +1,9 @@
 import DevSweepCore
 import Foundation
 
+// Commands such as `DevSweep status`. Without one, the app starts.
+if let code = CommandLineTool.run(Array(CommandLine.arguments.dropFirst())) { exit(code) }
+
 // `DevSweep --folders` prints the folders a scan would use and where each was found.
 if CommandLine.arguments.contains("--folders") {
     let choice = Prefs.folderChoice

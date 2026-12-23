@@ -130,6 +130,41 @@ Choose in **Settings → Safety**:
 
 Approval for worktrees and build output counts for one project only. You can take back any approval in Settings. Simulators, simulator runtimes, archives, macOS installers and anything marked for review are never cleaned automatically. Time Machine snapshots aren't either, unless you turn on **Release Time Machine local snapshots after every clean**.
 
+## Connect Claude Code
+
+A build can fill the disk long before the next scheduled scan, so Claude Code can check with DevSweep first. Open **Settings → Agents** and click **Connect**, or run:
+
+```sh
+~/Applications/DevSweep.app/Contents/MacOS/DevSweep connect claude
+```
+
+This installs a small plugin through Claude Code's own plugin commands. It applies to new sessions. You can also install it from inside Claude Code, but it does nothing without the app:
+
+```
+/plugin install devsweep --marketplace booma-stephan/devsweep
+```
+
+What it does:
+
+- **When a session starts** and space is below your warning level, it tells Claude how much is free.
+- **Before a heavy command** (`xcodebuild`, `swift build`, new worktrees and simulators, clones, Docker builds, package installs) it checks free space:
+  - Below 20 GB, it cleans items you approved, largest first, until there's enough. Then the command runs. This happens at most every 10 minutes.
+  - Below 5 GB, if cleaning didn't help, it stops the command and asks Claude to tell you.
+
+You can change both limits. Other commands aren't checked.
+
+An agent can only trigger cleaning you already approved under [Asking before deleting](#asking-before-deleting). With **Always ask me**, nothing is cleaned. DevSweep's commands can't approve anything. If DevSweep is missing, crashes or takes too long, the command runs as usual.
+
+**Disconnect** in Settings, or `disconnect claude`, removes the plugin again.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `DevSweep status` | Shows free space, the last scan's totals and what's approved |
+| `DevSweep ensure --free 30` | Cleans approved items until 30 GB are free. Exits with 1 if that isn't reached |
+| `DevSweep connect claude`, `disconnect claude` | Adds or removes the Claude Code plugin |
+
 ## Where it deletes from
 
 Worktrees are removed through git, and simulators, runtimes, Homebrew and pnpm through their own tools. Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, single Xcode archives, recognised build folders inside a git checkout, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
@@ -151,7 +186,9 @@ Everything runs on your Mac. DevSweep has no analytics and no network code of it
 
 Folder discovery reads only folder paths: the keys of `projects` in `~/.claude.json` and the `folder` entry of each editor `workspace.json`. Nothing else in those files is read, and the discovered list isn't stored. To see whether a session uses another worktree, DevSweep searches recent Codex and Claude Code session logs for worktree paths. It also reads the dates of your Time Machine backups. None of this is stored or sent.
 
-DevSweep keeps a list of what it cleaned or skipped while cleaning, with paths, in `~/Library/Logs/DevSweep/history.jsonl` on your Mac. You can delete it any time.
+DevSweep keeps a list of what it cleaned or skipped while cleaning, with paths, in `~/Library/Logs/DevSweep/history.jsonl` on your Mac. You can delete it any time. The totals of the last scan are kept in its preferences.
+
+The Claude Code plugin passes the command Claude is about to run to DevSweep on your Mac. It isn't stored or sent.
 
 Your settings, including the folders you added, turned off or protected and the kinds you approved, are kept in the app's own preferences.
 
@@ -159,6 +196,7 @@ Your settings, including the folders you added, turned off or protected and the 
 
 - Sizes come from `du`. pnpm hard-links `node_modules` into its store, so removing a worktree can free less than the size shown.
 - The session check covers Codex and Claude Code, not Cursor or other agents. It finds written-out paths. It misses relative paths (`../other/.cache`), and a session that only looked at a worktree also sends it to review.
+- The check before heavy commands recognises common tools by name. A script that starts a build isn't noticed, and a command Claude runs isn't limited in how much it writes.
 - DevSweep can't know you plan to return to a merged worktree. The 3-day rule and the review list are there for that.
 - It doesn't recognise every build tool. Rust `target` folders and Gradle output, for example, aren't listed as build output.
 
@@ -168,7 +206,7 @@ Your settings, including the folders you added, turned off or protected and the 
 swift test --parallel
 ```
 
-The rules live in `Sources/DevSweepCore` and the app in `Sources/DevSweep`. A new kind of item should start as **review**, and a check that fails must never make an item **safe**.
+The rules live in `Sources/DevSweepCore` the app and its commands in `Sources/DevSweep`, and the Claude Code plugin in `agent-plugins/claude`. A new kind of item should start as **review**, and a check that fails must never make an item **safe**.
 
 ## License
 
