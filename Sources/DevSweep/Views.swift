@@ -291,6 +291,7 @@ struct SettingsView: View {
             general.tabItem { Label("General", systemImage: "gearshape") }
             folders.tabItem { Label("Folders", systemImage: "folder") }
             SafetySettings().tabItem { Label("Safety", systemImage: "lock.shield") }
+            AgentSettings().tabItem { Label("Agents", systemImage: "terminal") }
         }
         .frame(width: 560)
     }

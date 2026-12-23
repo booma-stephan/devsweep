@@ -67,16 +67,16 @@ public enum CleanupHistory {
         let title: String
         let path: String?
         let bytes: Int64?
-        let automatic: Bool
+        let trigger: String
         /// Nil if it was cleaned.
         let error: String?
     }
 
-    public static func record(_ item: Candidate, automatic: Bool, error: String?, date: Date = Date(), to file: String = defaultPath) {
+    public static func record(_ item: Candidate, trigger: CleanupTrigger, error: String?, date: Date = Date(), to file: String = defaultPath) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let entry = Entry(date: date, title: item.title, path: item.path, bytes: item.sizeBytes, automatic: automatic, error: error)
+        let entry = Entry(date: date, title: item.title, path: item.path, bytes: item.sizeBytes, trigger: trigger.rawValue, error: error)
         guard var line = try? encoder.encode(entry) else { return }
         line.append(0x0A)
         let path = FileUtils.expand(file)

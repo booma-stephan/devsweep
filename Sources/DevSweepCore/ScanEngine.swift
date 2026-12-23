@@ -48,10 +48,54 @@ public final class ScanEngine {
         progress("Checking the system…")
         all += SystemScanner().scan()
 
+        progress("Measuring sizes…")
+        return finish(all, processes: processes, githubAvailable: githubAvailable)
+    }
+
+    /// Looks only for approved kinds of items, so it's quick enough to run before a command.
+    public func scan(approved rules: [ApprovalRule]) -> ScanResult {
+        let keys = Set(rules.map(\.key))
+        let processes = ProcessSnapshot.capture()
+        var all: [Candidate] = []
+        var githubAvailable = false
+
+        if Toolchain.hasGit, keys.contains(where: { $0.hasPrefix("worktree:") || $0.hasPrefix("build:") || $0 == "tmp" }) {
+            let github = GitHubPRCache()
+            let scanner = WorktreeScanner(settings: settings, processes: processes, prLookup: github.lookup,
+                                          sessions: .recent(days: settings.sessionDays))
+            let repos = scanner.discoverRepos()
+            let forWorktrees = repos.filter { keys.contains("worktree:" + $0.lowercased()) }
+            if !forWorktrees.isEmpty {
+                githubAvailable = github.isAvailable
+                all += scanner.scan(repos: forWorktrees).candidates
+            }
+            let going = Set(all.filter { $0.verdict == .safe }.compactMap(\.path))
+            let checkouts = repos.filter { keys.contains("build:" + $0.lowercased()) }
+                .flatMap { [$0] + WorktreeScanner.worktreePaths(of: $0) }
+                .filter { !going.contains($0) }
+            all += BuildOutputScanner(settings: settings, processes: processes).scan(checkouts: checkouts)
+            if keys.contains("tmp") {
+                all += BuildCacheScanner(settings: settings, processes: processes,
+                                         knownWorktrees: repos.flatMap(WorktreeScanner.worktreePaths(of:))).tempFolders()
+            }
+        }
+        if keys.contains("deriveddata") {
+            all += BuildCacheScanner(settings: settings, processes: processes, knownWorktrees: []).derivedData()
+        }
+        if keys.contains("previews"), Toolchain.hasDeveloperTools {
+            all += XcodeScanner(settings: settings, processes: processes).previews()
+        }
+        if keys.contains(where: { $0.hasPrefix("pkg:") }) { all += PackageCacheScanner(processes: processes).scan() }
+        if keys.contains("devicesupport") { all += SystemScanner().deviceSupport() }
+
+        all.removeAll { $0.approvalRule.map { keys.contains($0.key) } != true }
+        return finish(all, processes: processes, githubAvailable: githubAvailable)
+    }
+
+    private func finish(_ candidates: [Candidate], processes: ProcessSnapshot, githubAvailable: Bool) -> ScanResult {
+        var all = candidates
         settings.protection.apply(to: &all)
         if !processes.isComplete { Self.markUnchecked(&all) }
-
-        progress("Measuring sizes…")
         Self.measure(&all)
 
         let visible = all

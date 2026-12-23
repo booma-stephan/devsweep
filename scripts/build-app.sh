@@ -13,6 +13,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/DevSweep" "$APP/Contents/MacOS/DevSweep"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The Claude Code plugin, installed from inside the app by "Connect".
+mkdir -p "$APP/Contents/Resources/claude-marketplace"
+cp -R .claude-plugin agent-plugins "$APP/Contents/Resources/claude-marketplace/"
 codesign --force --sign - "$APP"
 echo "Built $APP"
 
