@@ -6,7 +6,7 @@ public enum Cleaner {
     /// came into use since the scan is skipped.
     public static func clean(_ item: Candidate, processes: ProcessSnapshot, codeFolders: [String] = []) -> String? {
         guard item.isActionable else { return "This item can't be cleaned." }
-        if item.deletesFolder && !processes.isComplete {
+        if item.dependsOnInUseCheck && !processes.isComplete {
             return "Couldn't check which folders are in use; skipped. Try again in a moment."
         }
         if let path = item.path, let user = processes.user(of: path) {
@@ -26,9 +26,17 @@ public enum Cleaner {
             return nil
 
         case let .deletePath(path):
+            // Already gone, e.g. together with the worktree it was in.
+            guard FileUtils.exists(path) || FileUtils.isSymlink(path) else { return nil }
             guard isDeletable(path, codeFolders: codeFolders) else { return "Refused: \(path) isn't in a known cache location." }
             do {
+                // Deleting a build folder touches its parent, which would make an idle worktree look edited.
+                let parent = (path as NSString).deletingLastPathComponent
+                let parentDate = FileUtils.modificationDate(parent)
                 try FileManager.default.removeItem(atPath: path)
+                if BuildOutputScanner.checkout(containing: path) != nil, let parentDate {
+                    try? FileManager.default.setAttributes([.modificationDate: parentDate], ofItemAtPath: parent)
+                }
                 return nil
             } catch {
                 return error.localizedDescription
@@ -59,6 +67,8 @@ public enum Cleaner {
         // One OS version inside "iOS DeviceSupport" and friends.
         let xcode = FileUtils.canonical("~/Library/Developer/Xcode")
         if same((parent as NSString).deletingLastPathComponent, xcode) && parent.hasSuffix("DeviceSupport") { return true }
+        // One archive inside Xcode's Archives/<date>.
+        if name.hasSuffix(".xcarchive") && same((parent as NSString).deletingLastPathComponent, xcode + "/Archives") { return true }
         // Exact package-manager caches.
         let caches = ["~/.npm/_cacache", "~/.npm/_npx", "~/.cache/uv", "~/Library/Caches/Yarn", "~/Library/Caches/CocoaPods"]
         if caches.map(FileUtils.canonical).contains(where: { same($0, target) }) { return true }
@@ -68,8 +78,10 @@ public enum Cleaner {
         if same(parent, "/private/tmp") { return true }
         // .next and .turbo inside a code folder.
         if name == ".next" || name == ".turbo" {
-            return ScanSettings.existingFolders(codeFolders).contains { FileUtils.isStrictlyUnder(target, $0) }
+            if ScanSettings.existingFolders(codeFolders).contains(where: { FileUtils.isStrictlyUnder(target, $0) }) { return true }
         }
+        // A recognised build folder inside a git checkout.
+        if BuildOutputScanner.isBuildFolder(target) { return true }
         // Old macOS installers.
         if parent == "/Applications" && name.hasPrefix("Install macOS") && name.hasSuffix(".app") { return true }
         return false

@@ -10,8 +10,10 @@ If you use Codex, Claude Code, Cursor or other agents that work in their own git
 |---|---|---|
 | Agent worktrees | Worktrees in `~/.codex/worktrees`, `~/.cursor/worktrees`, `.claude/worktrees` and any other worktree of your repositories | See below |
 | Build caches | Xcode DerivedData, Xcode builds and clones in `/tmp`, `.next` and `.turbo` folders | Not in use, not changed recently |
+| Build output in checkouts | Xcode build folders, SwiftPM `.build`, `.next` and `.turbo` inside your repositories and their worktrees, including in `.cache` | See [Build output in kept worktrees](#build-output-in-kept-worktrees) |
+| Simulators and Xcode | Idle and unavailable simulators, older simulator runtimes, SwiftUI preview simulators, archives, old device symbols | Simulators, runtimes and archives always need your review |
 | Package caches | npm, npx, uv, Yarn, CocoaPods, Homebrew, old Playwright browsers, pnpm store prune | The tool isn't running |
-| System | Time Machine local snapshots, unavailable simulators, old iOS device symbols, swap, old macOS installers | |
+| System | Time Machine local snapshots, swap, old macOS installers | |
 
 ## Which folders it scans
 
@@ -50,7 +52,28 @@ Anything in between is listed for **review** and not selected.
 
 Worktrees are removed with `git worktree remove`, never `--force`, so git itself refuses to remove one with changes. The branch and its commits stay in the repository.
 
-Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
+## Build output in kept worktrees
+
+A worktree that has to stay can still give back its build folders. DevSweep offers one as **safe** when all of these are true:
+
+- it looks like Xcode, SwiftPM, `.next` or `.turbo` output
+- git ignores it and tracks nothing in it
+- nothing is using it, and it wasn't built in the last day
+- the worktree isn't locked
+- it holds no `.xcarchive` or `.ipa`
+
+The source around it isn't touched, uncommitted changes included. Other large files in `.cache` are listed so you know about them, but DevSweep never deletes them.
+
+## Simulators and Xcode
+
+- **Simulators** that are shut down and idle go to **review**. Cleaning one erases it: its apps, sign-ins and test data are deleted, and the simulator itself stays.
+- **Simulator runtimes** go to **review**, except the newest for each platform and any a running simulator uses, which are kept.
+- **Preview simulators** are **safe** when Xcode is closed and they weren't used in the last day.
+- **Archives** go to **review**. You need them to read crash reports from that build.
+
+## Where it deletes from
+
+Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, single Xcode archives, recognised build folders inside a git checkout, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
 
 Temp folders that contain git clones are kept or sent to review when the clone has uncommitted changes, stashes, commits on any branch that aren't on a remote, worktrees elsewhere, or ignored secrets.
 

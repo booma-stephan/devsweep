@@ -3,6 +3,7 @@ import Foundation
 public enum ItemCategory: String, CaseIterable, Sendable, Identifiable {
     case worktrees = "Agent worktrees"
     case buildCaches = "Build caches"
+    case xcode = "Simulators and Xcode"
     case packageCaches = "Package caches"
     case system = "System"
 
@@ -12,6 +13,7 @@ public enum ItemCategory: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .worktrees: "arrow.triangle.branch"
         case .buildCaches: "hammer"
+        case .xcode: "iphone"
         case .packageCaches: "shippingbox"
         case .system: "gearshape"
         }
@@ -88,6 +90,12 @@ public struct Candidate: Identifiable, Sendable {
         case .removeWorktree, .deletePath: true
         case .command, .none: false
         }
+    }
+
+    /// Whether cleaning it is only right when no process is using its folder.
+    public var dependsOnInUseCheck: Bool {
+        if case .command = action { return path != nil }
+        return deletesFolder
     }
 
     /// Can be selected and cleaned.

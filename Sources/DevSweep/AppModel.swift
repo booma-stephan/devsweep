@@ -193,7 +193,7 @@ final class AppModel {
         alert.informativeText = """
             Worktrees are removed with git worktree remove. Their branches stay in the repository, \
             but commits on a detached HEAD that aren't on a remote can be lost. Caches are deleted for good, \
-            not moved to the Trash. Each item is checked again first, and anything that changed since the scan is skipped.
+            not moved to the Trash. Simulators are reset, which deletes their apps and data. Each item is checked again first, and anything that changed since the scan is skipped.
             """
         alert.addButton(withTitle: "Clean")
         alert.addButton(withTitle: "Cancel")

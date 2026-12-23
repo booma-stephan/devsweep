@@ -18,6 +18,7 @@ public final class ScanEngine {
         let processes = ProcessSnapshot.capture()
         var all: [Candidate] = []
         var worktreePaths: [String] = []
+        var checkouts: [String] = []
         var githubAvailable = false
 
         if Toolchain.hasGit {
@@ -31,10 +32,17 @@ public final class ScanEngine {
             let found = scanner.scan(repos: repos, progress: progress)
             all += found.candidates
             worktreePaths = found.worktreePaths
+            // A worktree that can go takes its build output with it.
+            checkouts = repos + found.candidates.filter { $0.verdict != .safe }.compactMap(\.path)
         }
 
         progress("Looking for build caches…")
         all += BuildCacheScanner(settings: settings, processes: processes, knownWorktrees: worktreePaths).scan()
+        let listed = Set(all.compactMap(\.path))
+        all += BuildOutputScanner(settings: settings, processes: processes).scan(checkouts: checkouts)
+            .filter { !listed.contains($0.path ?? "") }
+        progress("Looking at simulators and Xcode…")
+        all += XcodeScanner(settings: settings, processes: processes).scan()
         progress("Looking for package caches…")
         all += PackageCacheScanner(processes: processes).scan()
         progress("Checking the system…")
@@ -57,9 +65,9 @@ public final class ScanEngine {
         return ScanResult(candidates: visible, date: Date(), githubAvailable: githubAvailable)
     }
 
-    /// When the in-use check failed, nothing that deletes a folder is safe.
+    /// When the in-use check failed, nothing that clears a folder is safe.
     static func markUnchecked(_ candidates: inout [Candidate]) {
-        for i in candidates.indices where candidates[i].verdict == .safe && candidates[i].deletesFolder {
+        for i in candidates.indices where candidates[i].verdict == .safe && candidates[i].dependsOnInUseCheck {
             candidates[i].verdict = .review
             candidates[i].reason += " But DevSweep couldn't check which folders are in use, so make sure nothing is using it."
         }
@@ -115,6 +123,15 @@ public struct Revalidator {
             if now == nil { return "It's no longer a worktree of \((repo as NSString).lastPathComponent)." }
         case let .deletePath(path) where item.id.hasPrefix("tmp:"):
             now = BuildCacheScanner(settings: settings, processes: processes, knownWorktrees: []).judgeTempFolder(path)
+        case let .deletePath(path) where item.id.hasPrefix(BuildOutputScanner.idPrefix):
+            guard FileUtils.exists(path) else { return nil }
+            now = BuildOutputScanner(settings: settings, processes: processes).recheck(path)
+            if now == nil { return "It doesn't look like build output any more." }
+        case .command where item.id.hasPrefix(XcodeScanner.simulatorPrefix)
+            || item.id.hasPrefix(XcodeScanner.runtimePrefix) || item.id.hasPrefix(XcodeScanner.previewPrefix):
+            guard let current = XcodeScanner(settings: settings, processes: processes).simctlItems()
+                .first(where: { $0.id == item.id }) else { return "simctl doesn't list it any more; scan again." }
+            now = (current.verdict, current.reason)
         case let .deletePath(path):
             if let changed = FileUtils.newestModification(in: path, excluding: [], maxDepth: 3, maxEntries: 50_000),
                changed > scannedAt {
