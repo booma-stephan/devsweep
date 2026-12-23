@@ -149,7 +149,8 @@ public struct BuildCacheScanner {
                     verdict: verdict,
                     reason: reason,
                     action: .deletePath(dir),
-                    minSizeToShow: 50_000_000
+                    minSizeToShow: 50_000_000,
+                    project: BuildOutputScanner.checkout(containing: dir).flatMap(WorktreeScanner.mainRepo(ofWorktree:))
                 ))
                 return .skip
             }

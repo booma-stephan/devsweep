@@ -4,8 +4,11 @@ public enum Cleaner {
     /// Cleans one item. Returns an error message, or nil on success.
     /// `processes` should be captured just before cleaning starts: anything that
     /// came into use since the scan is skipped.
-    public static func clean(_ item: Candidate, processes: ProcessSnapshot, codeFolders: [String] = []) -> String? {
+    public static func clean(_ item: Candidate, processes: ProcessSnapshot, codeFolders: [String] = [],
+                             protection: Protection = Protection()) -> String? {
         guard item.isActionable else { return "This item can't be cleaned." }
+        // Before anything else, so a mistake in a scanner can't get past it.
+        if let block = protection.block(for: item) { return "Refused: \(block.reason)" }
         if item.dependsOnInUseCheck && !processes.isComplete {
             return "Couldn't check which folders are in use; skipped. Try again in a moment."
         }

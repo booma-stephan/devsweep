@@ -57,6 +57,8 @@ public struct Candidate: Identifiable, Sendable {
     public var measureSize: Bool
     /// Hide the item if it turns out smaller than this.
     public var minSizeToShow: Int64
+    /// The main repository a build folder belongs to.
+    public var project: String?
 
     public init(
         id: String,
@@ -69,7 +71,8 @@ public struct Candidate: Identifiable, Sendable {
         reason: String,
         action: CleanupAction,
         measureSize: Bool = true,
-        minSizeToShow: Int64 = 0
+        minSizeToShow: Int64 = 0,
+        project: String? = nil
     ) {
         self.id = id
         self.category = category
@@ -82,6 +85,7 @@ public struct Candidate: Identifiable, Sendable {
         self.action = action
         self.measureSize = measureSize
         self.minSizeToShow = minSizeToShow
+        self.project = project
     }
 
     /// Removes a worktree or deletes a folder, rather than running a command.
@@ -118,19 +122,23 @@ public struct ScanSettings: Sendable, Equatable {
     public var tmpMinIdleDays: Double
     /// Temp folders and build caches smaller than this aren't listed.
     public var minItemSizeBytes: Int64
+    /// Folders that must not be deleted.
+    public var protection: Protection
 
     public init(
         codeFolders: [String] = ScanSettings.defaultCodeFolders,
         worktreeFolders: [String] = ScanSettings.defaultWorktreeFolders,
         minIdleDays: Double = 3,
         tmpMinIdleDays: Double = 2,
-        minItemSizeBytes: Int64 = 100_000_000
+        minItemSizeBytes: Int64 = 100_000_000,
+        protection: Protection = Protection()
     ) {
         self.codeFolders = codeFolders
         self.worktreeFolders = worktreeFolders
         self.minIdleDays = minIdleDays
         self.tmpMinIdleDays = tmpMinIdleDays
         self.minItemSizeBytes = minItemSizeBytes
+        self.protection = protection
     }
 
     /// Session logs written to this recently are searched for worktrees they use.
