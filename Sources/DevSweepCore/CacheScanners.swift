@@ -51,7 +51,11 @@ public struct BuildCacheScanner {
         let root = "/private/tmp"
         let uid = getuid()
         var result: [Candidate] = []
-        for dir in FileUtils.children(root) {
+        // Claude Code keeps all sessions in one folder, so one active session would keep the rest.
+        let sessions = FileUtils.children(Self.claudeSessions)
+        let claude = (Self.claudeSessions as NSString).deletingLastPathComponent
+        let folders = FileUtils.children(root).filter { sessions.isEmpty || $0 != claude } + sessions
+        for dir in folders {
             guard FileUtils.isDirectory(dir), !FileUtils.isSymlink(dir), FileUtils.ownerID(dir) == uid else { continue }
             if knownWorktrees.contains(where: { FileUtils.isSameOrUnder($0, dir) }) { continue }
 
@@ -59,7 +63,7 @@ public struct BuildCacheScanner {
             result.append(Candidate(
                 id: "tmp:" + dir,
                 category: .buildCaches,
-                title: "Temp · \((dir as NSString).lastPathComponent)",
+                title: (Self.isClaudeSession(dir) ? "Claude Code session files · " : "Temp · ") + (dir as NSString).lastPathComponent,
                 detail: dir,
                 path: dir,
                 verdict: verdict,
@@ -71,7 +75,21 @@ public struct BuildCacheScanner {
         return result
     }
 
+    /// Where Claude Code keeps one folder of temporary files per session.
+    static let claudeSessions = "/private/tmp/claude-\(getuid())/s"
+
+    static func isClaudeSession(_ dir: String) -> Bool {
+        (dir as NSString).deletingLastPathComponent == claudeSessions
+    }
+
     public func judgeTempFolder(_ dir: String) -> (Verdict, String) {
+        let (verdict, reason) = judgeContents(dir)
+        // A session can be resumed, and its folder may hold results nobody copied yet.
+        guard Self.isClaudeSession(dir), verdict == .safe else { return (verdict, reason) }
+        return (.review, reason + " Check that the session is finished.")
+    }
+
+    private func judgeContents(_ dir: String) -> (Verdict, String) {
         let activity = FileUtils.activity(in: dir, maxDepth: 12, maxEntries: 300_000)
         let idle = FileUtils.idleDays(since: activity.newest, now: now)
         if let user = processes.user(of: dir) {

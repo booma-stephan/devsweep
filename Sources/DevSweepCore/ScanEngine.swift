@@ -92,6 +92,23 @@ public final class ScanEngine {
         return finish(all, processes: processes, githubAvailable: githubAvailable)
     }
 
+    /// Judges only the named folders. `unknown` are those that aren't build output in a git checkout.
+    public func buildOutput(at paths: [String]) -> (items: [Candidate], unknown: [String]) {
+        let processes = ProcessSnapshot.capture()
+        let scanner = BuildOutputScanner(settings: settings, processes: processes)
+        var items: [Candidate] = [], unknown: [String] = [], seen = Set<String>()
+        for path in paths {
+            guard var item = scanner.candidate(at: path) else {
+                unknown.append(path)
+                continue
+            }
+            guard seen.insert(item.id.lowercased()).inserted else { continue }
+            item.minSizeToShow = 0
+            items.append(item)
+        }
+        return (finish(items, processes: processes, githubAvailable: false).candidates, unknown)
+    }
+
     private func finish(_ candidates: [Candidate], processes: ProcessSnapshot, githubAvailable: Bool) -> ScanResult {
         var all = candidates
         settings.protection.apply(to: &all)

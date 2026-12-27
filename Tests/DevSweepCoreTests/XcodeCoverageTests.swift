@@ -144,6 +144,54 @@ final class XcodeCoverageTests: XCTestCase {
         XCTAssertFalse(item.isActionable)
     }
 
+    func makePackages() throws -> String {
+        try makeCheckout()
+        let packages = root + "/.cache/swift/packages"
+        try write(".cache/swift/packages/workspace-state.json")
+        try write(".cache/swift/packages/repositories/lib/HEAD")
+        try write(".cache/swift/packages/checkouts/lib/Package.swift")
+        git("-C", packages + "/checkouts/lib", "init")
+        git("-C", packages + "/checkouts/lib", "add", ".")
+        git("-C", packages + "/checkouts/lib", "commit", "-m", "a")
+        return packages
+    }
+
+    func judgePackages(_ path: String, _ processes: ProcessSnapshot? = nil, after days: Double = 2) -> Verdict? {
+        BuildOutputScanner(settings: ScanSettings(), processes: processes ?? idle, now: Date().addingTimeInterval(days * 86_400))
+            .candidate(at: path)?.verdict
+    }
+
+    func testDownloadedSwiftPackagesAreSafeUnlessUsedOrEdited() throws {
+        let packages = try makePackages()
+        XCTAssertTrue(BuildOutputScanner.buildFolders(in: root).map(\.0).contains(packages))
+        XCTAssertEqual(judgePackages(packages), .safe)
+        XCTAssertTrue(Cleaner.isDeletable(packages, codeFolders: []))
+        XCTAssertEqual(judgePackages(packages, after: 0), .keep, "just downloaded")
+        XCTAssertEqual(judgePackages(packages, ProcessSnapshot(entries: [.init(pid: 1, command: "swift-build", path: root)])), .keep)
+        try write(".cache/swift/packages/checkouts/lib/edited.swift")
+        XCTAssertEqual(judgePackages(packages), .review)
+    }
+
+    func testPackageThatGitCannotCheckIsNotSafe() throws {
+        let packages = try makePackages()
+        try FileManager.default.removeItem(atPath: packages + "/checkouts/lib/.git")
+        XCTAssertEqual(judgePackages(packages), .review)
+    }
+
+    func testNamingAnyOtherFolderIsRefused() throws {
+        let packages = try makePackages()
+        let found = ScanEngine(settings: ScanSettings()).buildOutput(at: [packages, packages, root + "/src", root + "/.cache", root])
+        XCTAssertEqual(found.items.map(\.verdict), [.keep], "named twice, listed once, and just downloaded")
+        XCTAssertEqual(found.unknown, [root + "/src", root + "/.cache", root])
+    }
+
+    func testClaudeSessionFoldersAreDeletableOneByOne() {
+        let sessions = BuildCacheScanner.claudeSessions
+        XCTAssertTrue(Cleaner.isDeletable(sessions + "/123", codeFolders: []))
+        XCTAssertFalse(Cleaner.isDeletable(sessions, codeFolders: []))
+        XCTAssertFalse(Cleaner.isDeletable(sessions + "/123/scratchpad", codeFolders: []))
+    }
+
     func testDeletingBuildOutputLeavesTheRestAlone() throws {
         try makeCheckout()
         let parent = root + "/.cache/a", build = parent + "/Derived"

@@ -79,6 +79,8 @@ public enum Cleaner {
         if same(parent, FileUtils.canonical("~/Library/Caches/ms-playwright")) { return true }
         // A top-level folder in /tmp.
         if same(parent, "/private/tmp") { return true }
+        // The temporary files of one Claude Code session.
+        if BuildCacheScanner.isClaudeSession(target) { return true }
         // .next and .turbo inside a code folder.
         if name == ".next" || name == ".turbo" {
             if ScanSettings.existingFolders(codeFolders).contains(where: { FileUtils.isStrictlyUnder(target, $0) }) { return true }
