@@ -2,7 +2,7 @@ import Foundation
 
 /// What started a cleanup. Stored in the history.
 public enum CleanupTrigger: String, Sendable {
-    case manual, scheduled, agent
+    case manual, scheduled, agent, command
 }
 
 /// Cleans items one by one, checking each again first. Used by the app and the command line.

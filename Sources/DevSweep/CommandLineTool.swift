@@ -9,6 +9,7 @@ enum CommandLineTool {
 
           status               Free space, and what the last scan found
           ensure [--free GB]   Clean approved items until GB are free (default: your setting)
+          clean FOLDER...      Check build folders you name. Add --confirm to delete the safe ones
           connect claude       Add the DevSweep plugin to Claude Code
           disconnect claude    Remove it again
           --scan               Print what a scan finds, without cleaning
@@ -37,6 +38,10 @@ enum CommandLineTool {
             let result = ensure(target: target)
             print(result.message)
             return free() >= target ? 0 : 1
+        case ("clean", _):
+            let paths = args.dropFirst().filter { $0 != "--confirm" }
+            guard !paths.isEmpty, !paths.contains(where: { $0.hasPrefix("-") }) else { return fail(usage, 64) }
+            return clean(paths, confirmed: args.contains("--confirm"))
         case ("hook", "session-start"):
             if free() < gigabytes(Prefs.lowSpaceGB) { print(sessionNote()) }
             return 0
@@ -108,6 +113,30 @@ enum CommandLineTool {
         return (count > 0, count == 0
             ? "\(ByteFormat.string(free())) free. Nothing approved could be cleaned."
             : "Cleaned \(count) approved item\(count == 1 ? "" : "s") (\(ByteFormat.string(outcome.removedBytes))). \(ByteFormat.string(free())) free now.")
+    }
+
+    /// Cleans only the named folders, and only those that pass every check of a scan.
+    /// Exits with 1 if one of them can't be cleaned.
+    static func clean(_ paths: [String], confirmed: Bool) -> Int32 {
+        let settings = Prefs.settings
+        let scannedAt = Date()
+        let (items, unknown) = ScanEngine(settings: settings).buildOutput(at: paths)
+        for path in unknown { print("REFUSED \(path)\n        Not build output in a git checkout.") }
+        for item in items {
+            print("\(item.verdict == .safe ? "SAFE   " : "SKIPPED") \(item.sizeBytes.map(ByteFormat.string) ?? "-")  \(item.detail)\n        \(item.reason)")
+        }
+        let safe = items.filter { $0.verdict == .safe }
+        let allSafe = unknown.isEmpty && safe.count == items.count
+        guard confirmed else {
+            print("Nothing was deleted. Add --confirm to delete the safe ones.")
+            return allSafe ? 0 : 1
+        }
+        guard let lock = CleanupLock(wait: 60) else { return fail("Another DevSweep is cleaning right now.", 1) }
+        let outcome = CleanupRunner(settings: settings, backup: .current()).run(safe, scannedAt: scannedAt, trigger: .command)
+        withExtendedLifetime(lock) {}
+        for problem in outcome.problems { print("SKIPPED \(problem.item.detail)\n        \(problem.message)") }
+        print("Cleaned \(outcome.cleaned.count) of \(paths.count) (\(ByteFormat.string(outcome.removedBytes))). \(ByteFormat.string(free())) free now.")
+        return allSafe && outcome.problems.isEmpty ? 0 : 1
     }
 
     // MARK: Text

@@ -95,7 +95,7 @@ Worktrees are removed with `git worktree remove`, never `--force`, so git itself
 
 A worktree that has to stay can still give back its build folders. DevSweep offers one as **safe** when all of these are true:
 
-- it looks like Xcode, SwiftPM, `.next` or `.turbo` output
+- it looks like Xcode, SwiftPM, `.next` or `.turbo` output, or a folder of downloaded Swift packages (`-clonedSourcePackagesDirPath`, `--scratch-path`) without local changes
 - git ignores it and tracks nothing in it
 - nothing is using it, and it wasn't built in the last day
 - the worktree isn't locked
@@ -153,7 +153,7 @@ What it does:
 
 You can change both limits. Other commands aren't checked.
 
-An agent can only trigger cleaning you already approved under [Asking before deleting](#asking-before-deleting). With **Always ask me**, nothing is cleaned. DevSweep's commands can't approve anything. If DevSweep is missing, crashes or takes too long, the command runs as usual.
+The plugin can only trigger cleaning you already approved under [Asking before deleting](#asking-before-deleting). With **Always ask me**, it cleans nothing. DevSweep's commands can't approve anything. `DevSweep clean --confirm` doesn't need an approval, because naming the folder is the approval. An agent that may run terminal commands can run it too, but it only deletes build output that passes every check. If DevSweep is missing, crashes or takes too long, the command runs as usual.
 
 **Disconnect** in Settings, or `disconnect claude`, removes the plugin again.
 
@@ -163,11 +163,14 @@ An agent can only trigger cleaning you already approved under [Asking before del
 |---|---|
 | `DevSweep status` | Shows free space, the last scan's totals and what's approved |
 | `DevSweep ensure --free 30` | Cleans approved items until 30 GB are free. Exits with 1 if that isn't reached |
+| `DevSweep clean FOLDER...` | Checks the build folders you name. With `--confirm`, deletes the ones that are **safe** |
 | `DevSweep connect claude`, `disconnect claude` | Adds or removes the Claude Code plugin |
 
 ## Where it deletes from
 
-Worktrees are removed through git, and simulators, runtimes, Homebrew and pnpm through their own tools. Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, single Xcode archives, recognised build folders inside a git checkout, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
+Worktrees are removed through git, and simulators, runtimes, Homebrew and pnpm through their own tools. Everything else is deleted only from an explicit list of places: projects in Xcode DerivedData, single OS versions in Xcode DeviceSupport, single Xcode archives, recognised build folders inside a git checkout, the npm/npx/uv/Yarn/CocoaPods caches, old Playwright browser builds, top-level folders in `/tmp`, single Claude Code session folders in `/tmp`, `.next`/`.turbo` folders inside your code folders, and `/Applications/Install macOS*.app`. Any other path is refused.
+
+Claude Code's temporary files are listed per session, so an active session doesn't hold on to the others. They always go to **review**, because a session can be resumed.
 
 Temp folders that contain git clones are kept or sent to review when the clone has uncommitted changes, stashes, commits on any branch that aren't on a remote, worktrees elsewhere, or ignored secrets.
 
@@ -198,6 +201,7 @@ Your settings, including the folders you added, turned off or protected and the 
 - The session check covers Codex and Claude Code, not Cursor or other agents. It finds written-out paths. It misses relative paths (`../other/.cache`), and a session that only looked at a worktree also sends it to review.
 - The check before heavy commands recognises common tools by name. A script that starts a build isn't noticed, and a command Claude runs isn't limited in how much it writes.
 - DevSweep can't know you plan to return to a merged worktree. The 3-day rule and the review list are there for that.
+- A folder of Swift packages that was copied from another checkout can still read its git data from there. Deleting the original means the copy has to be downloaded again too.
 - It doesn't recognise every build tool. Rust `target` folders and Gradle output, for example, aren't listed as build output.
 
 ## Development

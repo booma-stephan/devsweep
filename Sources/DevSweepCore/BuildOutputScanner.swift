@@ -21,6 +21,7 @@ public struct BuildOutputScanner {
         case xcode = "Xcode build"
         case swift = "Swift build"
         case web = "Web build"
+        case packages = "Swift packages"
     }
 
     public func scan(checkouts: [String]) -> [Candidate] {
@@ -31,23 +32,32 @@ public struct BuildOutputScanner {
     func scan(checkout: String) -> [Candidate] {
         let builds = Self.buildFolders(in: checkout)
         let project = builds.isEmpty ? nil : WorktreeScanner.mainRepo(ofWorktree: checkout)
-        var result = builds.map { path, kind in
-            let (verdict, reason) = judge(path, kind: kind, checkout: checkout)
-            return Candidate(
-                id: Self.idPrefix + path,
-                category: .buildCaches,
-                title: "\(kind.rawValue) · \((checkout as NSString).lastPathComponent)\(path.dropFirst(checkout.count))",
-                detail: FileUtils.abbreviate(path),
-                path: path,
-                verdict: verdict,
-                reason: reason,
-                action: .deletePath(path),
-                minSizeToShow: 50_000_000,
-                project: project
-            )
-        }
+        var result = builds.map { candidate($0, kind: $1, checkout: checkout, project: project) }
         if let rest = unrecognisedCache(in: checkout, builds: builds.map(\.0)) { result.append(rest) }
         return result
+    }
+
+    /// One folder a person named, judged like in a scan. Nil if it isn't build output in a git checkout.
+    public func candidate(at path: String) -> Candidate? {
+        let path = FileUtils.canonical(path)
+        guard let kind = Self.kind(of: path), let checkout = Self.checkout(containing: path) else { return nil }
+        return candidate(path, kind: kind, checkout: checkout, project: WorktreeScanner.mainRepo(ofWorktree: checkout))
+    }
+
+    private func candidate(_ path: String, kind: Kind, checkout: String, project: String?) -> Candidate {
+        let (verdict, reason) = judge(path, kind: kind, checkout: checkout)
+        return Candidate(
+            id: Self.idPrefix + path,
+            category: .buildCaches,
+            title: "\(kind.rawValue) · \((checkout as NSString).lastPathComponent)\(path.dropFirst(checkout.count))",
+            detail: FileUtils.abbreviate(path),
+            path: path,
+            verdict: verdict,
+            reason: reason,
+            action: .deletePath(path),
+            minSizeToShow: 50_000_000,
+            project: project
+        )
     }
 
     /// `.cache` can hold anything, including results someone still needs, so what isn't a
@@ -78,7 +88,24 @@ public struct BuildOutputScanner {
         let parent = (dir as NSString).deletingLastPathComponent
         if name == ".next" || name == ".turbo" { return .web }
         if name == ".build" && FileUtils.exists(parent + "/Package.swift") { return .swift }
-        return BuildCacheScanner.looksLikeXcodeBuild(dir) ? .xcode : nil
+        if BuildCacheScanner.looksLikeXcodeBuild(dir) { return .xcode }
+        return name != ".build" && looksLikeSwiftPackages(dir) ? .packages : nil
+    }
+
+    /// What `xcodebuild -clonedSourcePackagesDirPath` and `swift build --scratch-path` put Swift packages in.
+    static func looksLikeSwiftPackages(_ dir: String) -> Bool {
+        FileUtils.isDirectory(dir + "/checkouts") && FileUtils.isDirectory(dir + "/repositories")
+            && FileUtils.exists(dir + "/workspace-state.json")
+    }
+
+    /// A downloaded package someone changed by hand, or that couldn't be checked.
+    static func changedPackage(in dir: String) -> String? {
+        FileUtils.children(dir + "/checkouts").filter(FileUtils.isDirectory).first { package in
+            // Without its own .git, git would answer for the checkout around it.
+            guard FileUtils.exists(package + "/.git"), GitSafety.commandsInRepoConfig(package) == nil else { return true }
+            let status = Shell.run("git", ["-C", package, "status", "--porcelain"])
+            return !status.ok || !status.trimmed.isEmpty
+        }.map { ($0 as NSString).lastPathComponent }
     }
 
     /// Build folders up to four levels down. Hidden folders are searched too; other git
@@ -142,7 +169,12 @@ public struct BuildOutputScanner {
             return (.keep, "Project is in use by \(user).")
         }
         // xcodebuild doesn't always name its build folder.
-        if kind == .xcode, let user = processes.user(of: checkout, command: "xcodebuild") {
+        let builders = switch kind {
+        case .xcode: ["xcodebuild"]
+        case .packages: ["xcodebuild", "swift-build", "swift-test", "swift-run", "swift-package"]
+        case .swift, .web: [String]()
+        }
+        if let user = builders.lazy.compactMap({ processes.user(of: checkout, command: $0) }).first {
             return (.keep, "\(user) is running in this checkout.")
         }
         let gitDir = Shell.run("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"])
@@ -161,6 +193,12 @@ public struct BuildOutputScanner {
         }
         if let product = Self.keepsake(in: path) {
             return (.review, "Build output, but it holds \(product), which can't be rebuilt exactly.")
+        }
+        if kind == .packages {
+            if let package = Self.changedPackage(in: path) {
+                return (.review, "Downloaded Swift packages, but \(package) may have local changes.")
+            }
+            return (.safe, "Downloaded and built again when needed." + (idle.map { " Last changed \(Age.describe(days: $0))." } ?? ""))
         }
         let last = idle.map { " Last built \(Age.describe(days: $0))." } ?? ""
         return (.safe, "Rebuilt on the next build; the code around it stays." + last)
